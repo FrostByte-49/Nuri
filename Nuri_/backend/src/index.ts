@@ -1,0 +1,1214 @@
+import express from 'express';
+import crypto from 'crypto';
+import cors from 'cors';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
+import dotenv from 'dotenv';
+import { PrismaClient } from '@prisma/client';
+
+dotenv.config();
+
+const app = express();
+const prisma = new PrismaClient();
+const PORT = process.env.PORT || 4000;
+
+// Trust Reverse Proxy Headers For Accurate Client IP Rate Limiting
+app.set('trust proxy', 1);
+
+app.use(helmet());
+app.use(
+  cors({
+    origin: process.env.FRONTEND_URL || '*',
+    credentials: true,
+  })
+);
+app.use(express.json({ limit: '6mb' }));
+
+// Timeout-Protected External Fetch Helper
+function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 15000) {
+  return fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+}
+
+// Bounded In-Memory TTL Cache For Hot Read Endpoints
+const MAX_CACHE_ENTRIES = 200;
+const responseCache = new Map<string, { data: unknown; expiresAt: number }>();
+
+function getCached<T>(key: string): T | null {
+  const entry = responseCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    responseCache.delete(key);
+    return null;
+  }
+  return entry.data as T;
+}
+
+function setCached(key: string, data: unknown, ttlMs: number) {
+  if (responseCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = responseCache.keys().next().value;
+    if (oldestKey !== undefined) responseCache.delete(oldestKey);
+  }
+  responseCache.set(key, { data, expiresAt: Date.now() + ttlMs });
+}
+
+function invalidateCachePrefix(prefix: string) {
+  for (const key of responseCache.keys()) {
+    if (key.startsWith(prefix)) responseCache.delete(key);
+  }
+}
+
+// Bounded SHA-256 Input-Hashed Cache For Expensive AI Endpoints
+const MAX_AI_CACHE_ENTRIES = 60;
+const AI_CACHE_TTL_MS = 30 * 60 * 1000;
+const aiCache = new Map<string, { data: unknown; expiresAt: number }>();
+
+function hashInputs(prefix: string, payload: unknown): string {
+  return `${prefix}:${crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex')}`;
+}
+
+function getAiCached<T>(key: string): T | null {
+  const entry = aiCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    aiCache.delete(key);
+    return null;
+  }
+  return entry.data as T;
+}
+
+function setAiCached(key: string, data: unknown) {
+  if (aiCache.size >= MAX_AI_CACHE_ENTRIES) {
+    const oldestKey = aiCache.keys().next().value;
+    if (oldestKey !== undefined) aiCache.delete(oldestKey);
+  }
+  aiCache.set(key, { data, expiresAt: Date.now() + AI_CACHE_TTL_MS });
+}
+
+// Rate Limiters For Click Tracking, General API, And AI Endpoints
+const goLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests, please try again shortly.' },
+});
+
+const apiLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 180,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many API requests, please slow down.' },
+});
+
+const aiLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'AI rate limit reached, please wait a minute and try again.' },
+});
+
+app.use('/api', apiLimiter);
+app.use('/api/kbeauty', aiLimiter);
+app.use('/api/kfashion', aiLimiter);
+
+// 1. Health Check
+app.get('/health', async (_req, res) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    res.json({ status: 'ok', db: 'connected', timestamp: new Date().toISOString() });
+  } catch (err) {
+    res.status(500).json({ status: 'error', db: 'disconnected', timestamp: new Date().toISOString() });
+  }
+});
+
+// 2. Reels Feed
+app.get('/api/reels', async (req, res) => {
+  try {
+    const category = (req.query.category as string | undefined) || 'all';
+    const cacheKey = `reels:${category}`;
+    const cached = getCached(cacheKey);
+    if (cached) {
+      res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=120');
+      return res.json(cached);
+    }
+
+    const videos = await prisma.video.findMany({
+      where: category !== 'all' ? { category } : undefined,
+      take: 50,
+      include: {
+        creator: true,
+        dish: {
+          include: {
+            recipes: { take: 1 },
+          },
+        },
+        productTags: {
+          orderBy: { startSeconds: 'asc' },
+          include: {
+            product: {
+              include: { offers: { where: { available: true } } },
+            },
+          },
+        },
+      },
+      orderBy: [{ featured: 'desc' }, { createdAt: 'desc' }],
+    });
+    setCached(cacheKey, videos, 30_000);
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=120');
+    res.json(videos);
+  } catch (err) {
+    console.error('GET /api/reels error:', err);
+    res.status(500).json({ error: 'Failed to load reels' });
+  }
+});
+
+// 3. Recipes
+app.get('/api/recipes', async (_req, res) => {
+  try {
+    const recipes = await prisma.recipe.findMany({
+      include: {
+        dish: {
+          include: {
+            videos: { take: 2 },
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    res.json(recipes);
+  } catch (err) {
+    console.error('GET /api/recipes error:', err);
+    res.status(500).json({ error: 'Failed to load recipes' });
+  }
+});
+
+app.get('/api/recipes/:id', async (req, res) => {
+  try {
+    const recipe = await prisma.recipe.findUnique({
+      where: { id: req.params.id },
+      include: {
+        dish: {
+          include: {
+            videos: true,
+          },
+        },
+      },
+    });
+    if (!recipe) return res.status(404).json({ error: 'Recipe not found' });
+
+    // Enrich Ingredients With Product & Offers
+    const rawIngredients = (recipe.ingredients as any[]) || [];
+    const productIds = rawIngredients.map((i) => i.productId).filter(Boolean);
+    const products = await prisma.product.findMany({
+      where: { id: { in: productIds } },
+      include: { offers: { where: { available: true } } },
+    });
+    const productMap = Object.fromEntries(products.map((p) => [p.id, p]));
+
+    const enrichedIngredients = rawIngredients.map((ing) => ({
+      ...ing,
+      product: ing.productId ? productMap[ing.productId] || null : null,
+    }));
+
+    res.json({ ...recipe, ingredients: enrichedIngredients });
+  } catch (err) {
+    console.error('GET /api/recipes/:id error:', err);
+    res.status(500).json({ error: 'Failed to load recipe' });
+  }
+});
+
+// 4. Products & Collections
+app.get('/api/products', async (req, res) => {
+  try {
+    const category = (req.query.category as string | undefined) || 'all';
+    const search = ((req.query.search as string | undefined) || '').trim();
+    const cacheKey = `products:${category}:${search.toLowerCase()}`;
+    const cached = getCached(cacheKey);
+    if (cached) {
+      res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=120');
+      return res.json(cached);
+    }
+
+    const products = await prisma.product.findMany({
+      where: {
+        ...(category !== 'all' ? { category } : {}),
+        ...(search
+          ? {
+              OR: [
+                { nameEn: { contains: search, mode: 'insensitive' } },
+                { nameKo: { contains: search, mode: 'insensitive' } },
+              ],
+            }
+          : {}),
+      },
+      take: 100,
+      include: {
+        offers: { where: { available: true } },
+        videoTags: {
+          include: { video: { select: { id: true, titleEn: true, titleKo: true } } },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    setCached(cacheKey, products, 30_000);
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=120');
+    res.json(products);
+  } catch (err) {
+    console.error('GET /api/products error:', err);
+    res.status(500).json({ error: 'Failed to load products' });
+  }
+});
+
+app.get('/api/collections', async (_req, res) => {
+  try {
+    const cached = getCached('collections');
+    if (cached) {
+      res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+      return res.json(cached);
+    }
+    const collections = await prisma.collection.findMany({
+      orderBy: { createdAt: 'asc' },
+    });
+    setCached('collections', collections, 60_000);
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    res.json(collections);
+  } catch (err) {
+    console.error('GET /api/collections error:', err);
+    res.status(500).json({ error: 'Failed to load collections' });
+  }
+});
+
+// 5. Shopping List Builder (Merges Ingredients + Country-Aware Offers)
+app.post('/api/shopping-list', async (req, res) => {
+  try {
+    const { items = [], country = 'US' } = req.body as {
+      items: { recipeId: string; servings: number }[];
+      country?: string;
+    };
+
+    if (!items.length) return res.json({ items: [], country });
+
+    const recipeIds = items.map((i) => i.recipeId);
+    const recipes = await prisma.recipe.findMany({
+      where: { id: { in: recipeIds } },
+    });
+
+    const merged: Record<string, any> = {};
+    const productIds = new Set<string>();
+
+    for (const reqItem of items) {
+      const recipe = recipes.find((r) => r.id === reqItem.recipeId);
+      if (!recipe) continue;
+      const scale = (reqItem.servings || recipe.servings) / recipe.servings;
+      const ings = (recipe.ingredients as any[]) || [];
+
+      for (const ing of ings) {
+        const key = `${ing.key}-${ing.unit}`;
+        const scaledAmount = Math.round((ing.amount * scale) * 100) / 100;
+        if (ing.productId) productIds.add(ing.productId);
+
+        if (merged[key]) {
+          merged[key].amount = Math.round((merged[key].amount + scaledAmount) * 100) / 100;
+        } else {
+          merged[key] = {
+            key: ing.key,
+            nameEn: ing.nameEn,
+            nameKo: ing.nameKo,
+            amount: scaledAmount,
+            unit: ing.unit,
+            productId: ing.productId || null,
+            substitutionEn: ing.substitutionEn || null,
+            substitutionKo: ing.substitutionKo || null,
+          };
+        }
+      }
+    }
+
+    const products = await prisma.product.findMany({
+      where: { id: { in: Array.from(productIds) } },
+      include: { offers: { where: { available: true } } },
+    });
+    const productMap = Object.fromEntries(products.map((p) => [p.id, p]));
+
+    const result = Object.values(merged).map((item: any) => {
+      const product = item.productId ? productMap[item.productId] : null;
+      const countryOffers = product
+        ? product.offers.filter(
+            (o: any) => o.countryCodes.includes(country) || o.countryCodes.includes('GLOBAL')
+          )
+        : [];
+      return {
+        ...item,
+        product: product ? { id: product.id, nameEn: product.nameEn, nameKo: product.nameKo, imageUrl: product.imageUrl, status: product.status } : null,
+        offers: countryOffers,
+      };
+    });
+
+    res.json({ country, items: result });
+  } catch (err) {
+    console.error('POST /api/shopping-list error:', err);
+    res.status(500).json({ error: 'Failed to build shopping list' });
+  }
+});
+
+// 6. Click Tracking & Country-Aware Redirect (/Go/:OfferId)
+app.get('/go/:offerId', goLimiter, async (req, res) => {
+  try {
+    const offerId = String(req.params.offerId);
+    const src = (req.query.src as string) || 'reel';
+    const videoId = (req.query.videoId as string) || null;
+    const recipeId = (req.query.recipeId as string) || null;
+    const country =
+      (req.query.country as string) ||
+      (req.headers['cf-ipcountry'] as string) ||
+      'US';
+
+    const offer = await prisma.productOffer.findUnique({
+      where: { id: offerId },
+    });
+
+    if (!offer) {
+      return res.status(404).json({ error: 'Offer not found' });
+    }
+
+    await prisma.clickEvent.create({
+      data: {
+        productId: offer.productId,
+        offerId: offer.id,
+        videoId,
+        recipeId,
+        source: src,
+        country: country.toUpperCase().slice(0, 6),
+      },
+    });
+
+    let targetUrl = offer.affiliateUrl;
+    if (targetUrl.includes('amazon.in') && !targetUrl.includes('tag=')) {
+      targetUrl += (targetUrl.includes('?') ? '&' : '?') + 'tag=nuristore-21';
+    }
+
+    return res.redirect(302, targetUrl);
+  } catch (err) {
+    console.error('GET /go/:offerId error:', err);
+    res.status(500).json({ error: 'Redirect failed' });
+  }
+});
+
+// 7. Creator Dashboard Analytics
+app.get('/api/dashboard', async (_req, res) => {
+  try {
+    const cached = getCached('dashboard');
+    if (cached) return res.json(cached);
+
+    const [totalClicks, clicksByCountry, clicksByProduct, clicksByVideo] = await Promise.all([
+      prisma.clickEvent.count(),
+      prisma.clickEvent.groupBy({
+        by: ['country'],
+        _count: { id: true },
+        orderBy: { _count: { id: 'desc' } },
+      }),
+      prisma.clickEvent.groupBy({
+        by: ['productId'],
+        _count: { id: true },
+        orderBy: { _count: { id: 'desc' } },
+        take: 5,
+      }),
+      prisma.clickEvent.groupBy({
+        by: ['videoId'],
+        _count: { id: true },
+        where: { videoId: { not: null } },
+        orderBy: { _count: { id: 'desc' } },
+        take: 5,
+      }),
+    ]);
+
+    const productIds = clicksByProduct.map((c) => c.productId);
+    const videoIds = clicksByVideo.map((c) => c.videoId!).filter(Boolean);
+
+    const [products, videos] = await Promise.all([
+      prisma.product.findMany({ where: { id: { in: productIds } } }),
+      prisma.video.findMany({ where: { id: { in: videoIds } } }),
+    ]);
+
+    const productMap = Object.fromEntries(products.map((p) => [p.id, p]));
+    const videoMap = Object.fromEntries(videos.map((v) => [v.id, v]));
+
+    // Illustrative Conversion: 4% Purchase Rate * $30 AOV * 6% Commission = ~$0.072/Click
+    const estEarningsUsd = Number((totalClicks * 0.072).toFixed(2));
+
+    const payload = {
+      totalClicks,
+      estEarningsUsd,
+      byCountry: clicksByCountry.map((c) => ({ country: c.country, clicks: c._count.id })),
+      topProducts: clicksByProduct.map((c) => ({
+        product: productMap[c.productId] || { nameEn: 'Unknown', nameKo: '알 수 없음' },
+        clicks: c._count.id,
+      })),
+      topReels: clicksByVideo.map((c) => ({
+        video: videoMap[c.videoId!] || { titleEn: 'Unknown', titleKo: '알 수 없음' },
+        clicks: c._count.id,
+      })),
+    };
+    setCached('dashboard', payload, 15_000);
+    res.json(payload);
+  } catch (err) {
+    console.error('GET /api/dashboard error:', err);
+    res.status(500).json({ error: 'Failed to load dashboard' });
+  }
+});
+
+// 8. Creator Tagging Tool (Protected Admin)
+app.post('/api/admin/tags', async (req, res) => {
+  const secret = req.headers['x-admin-secret'];
+  if (secret !== (process.env.ADMIN_SECRET || 'nuri-creator-demo')) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
+  try {
+    const { videoId, productId, startSeconds, endSeconds, labelEn, labelKo } = req.body;
+    const tag = await prisma.videoProductTag.create({
+      data: {
+        videoId,
+        productId,
+        startSeconds: Number(startSeconds),
+        endSeconds: Number(endSeconds),
+        labelEn,
+        labelKo,
+      },
+      include: { product: true },
+    });
+    invalidateCachePrefix('reels:');
+    res.status(201).json(tag);
+  } catch (err) {
+    console.error('POST /api/admin/tags error:', err);
+    res.status(500).json({ error: 'Failed to create tag' });
+  }
+});
+
+async function syncMagazineFeeds() {
+  const feeds = [
+    { url: 'https://www.soompi.com/feed', category: 'kpop' },
+    { url: 'https://www.koreaherald.com/rss/020000000000.xml', category: 'culture' },
+  ];
+
+  const decodeHtml = (s: string) =>
+    s
+      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&amp;/g, '&')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .trim();
+
+  let added = 0;
+  for (const feed of feeds) {
+    try {
+      const r = await fetchWithTimeout(feed.url, { headers: { 'User-Agent': 'NURI-Bot/1.0' } });
+      if (!r.ok) continue;
+      const xml = await r.text();
+      const items = xml.match(/<item>[\s\S]*?<\/item>/g)?.slice(0, 10) || [];
+
+      for (const item of items) {
+        const titleRaw = item.match(/<title>([\s\S]*?)<\/title>/)?.[1] || '';
+        const descRaw = item.match(/<description>([\s\S]*?)<\/description>/)?.[1] || '';
+        const imgMatch =
+          item.match(/<media:content[^>]*url="([^"]+)"/)?.[1] ||
+          item.match(/<enclosure[^>]*url="([^"]+)"/)?.[1] ||
+          item.match(/<img[^>]*src="([^"]+)"/)?.[1] ||
+          'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=800&h=500&fit=crop';
+
+        const titleEn = decodeHtml(titleRaw);
+        const summaryEn = decodeHtml(descRaw).slice(0, 220) + (descRaw.length > 220 ? '...' : '');
+        if (!titleEn) continue;
+
+        const slug = `${titleEn.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60)}-${feed.category}`;
+        await prisma.magazinePost.upsert({
+          where: { slug },
+          update: { titleEn, summaryEn, imageUrl: imgMatch },
+          create: {
+            slug,
+            titleEn,
+            titleKo: titleEn,
+            summaryEn,
+            summaryKo: summaryEn,
+            contentEn: summaryEn,
+            contentKo: summaryEn,
+            category: feed.category,
+            imageUrl: imgMatch,
+          },
+        });
+        added++;
+      }
+    } catch (e) {
+      console.warn(`[Magazine RSS] Failed ${feed.url}:`, e);
+    }
+  }
+  return added;
+}
+
+// 9. Magazine (K-Pop, Idols, Culture, Food News)
+let magazineSyncPromise: Promise<number> | null = null;
+app.get('/api/magazine', async (req, res) => {
+  try {
+    const category = (req.query.category as string | undefined) || 'all';
+    const cacheKey = `magazine:${category}`;
+    const cached = getCached(cacheKey);
+    if (cached) {
+      res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+      return res.json(cached);
+    }
+
+    const count = await prisma.magazinePost.count();
+    if (count < 6) {
+      if (!magazineSyncPromise) {
+        magazineSyncPromise = syncMagazineFeeds().finally(() => {
+          magazineSyncPromise = null;
+        });
+      }
+      await magazineSyncPromise;
+    }
+    const posts = await prisma.magazinePost.findMany({
+      where: category !== 'all' ? { category } : undefined,
+      take: 50,
+      orderBy: { publishedAt: 'desc' },
+    });
+    setCached(cacheKey, posts, 60_000);
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    res.json(posts);
+  } catch (err) {
+    console.error('GET /api/magazine error:', err);
+    res.status(500).json({ error: 'Failed to load magazine posts' });
+  }
+});
+
+// 9b. Sync Live K-Culture / K-Pop Magazine Posts From Free Public RSS Feeds
+app.post('/api/admin/sync-magazine', async (_req, res) => {
+  const added = await syncMagazineFeeds();
+  invalidateCachePrefix('magazine:');
+  res.json({ synced: added });
+});
+
+// 10. Creator / User Reel Submission
+app.post('/api/admin/reels', async (req, res) => {
+  const secret = req.headers['x-admin-secret'];
+  if (secret !== (process.env.ADMIN_SECRET || 'nuri-creator-demo')) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
+  try {
+    const { titleEn, titleKo, captionEn, captionKo, videoUrl, originalUrl, category } = req.body;
+    const creator = await prisma.creator.findFirst();
+    if (!creator) return res.status(400).json({ error: 'No creator found' });
+
+    const video = await prisma.video.create({
+      data: {
+        creatorId: creator.id,
+        titleEn,
+        titleKo: titleKo || titleEn,
+        captionEn: captionEn || '',
+        captionKo: captionKo || captionEn || '',
+        videoSource: 'self_hosted',
+        videoUrl,
+        originalUrl,
+        category: category || 'street_food',
+      },
+    });
+    invalidateCachePrefix('reels:');
+    res.status(201).json(video);
+  } catch (err) {
+    console.error('POST /api/admin/reels error:', err);
+    res.status(500).json({ error: 'Failed to add reel' });
+  }
+});
+
+// 11. Add Product + Affiliate Offer (Protected Admin)
+app.post('/api/admin/products', async (req, res) => {
+  const secret = req.headers['x-admin-secret'];
+  if (secret !== (process.env.ADMIN_SECRET || 'nuri-creator-demo')) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
+  try {
+    const {
+      nameEn,
+      nameKo,
+      descriptionEn,
+      category,
+      imageUrl,
+      status,
+      priceUsd,
+      retailer,
+      affiliateUrl,
+      priceDisplay,
+      countryCodes,
+    } = req.body;
+
+    let finalNameKo = nameKo;
+    let finalDescKo = descriptionEn || '';
+    if (!finalNameKo) {
+      const keys = getGeminiKeys();
+      if (keys.length > 0) {
+        try {
+          const trRes = await fetchWithTimeout(
+            `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${keys[0]}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [
+                  {
+                    parts: [
+                      {
+                        text: `Translate this e-commerce product title and short description to natural Korean. Respond ONLY with JSON: {"nameKo":"...","descriptionKo":"..."}.\nTitle: ${nameEn}\nDescription: ${descriptionEn || ''}`,
+                      },
+                    ],
+                  },
+                ],
+                generationConfig: { temperature: 0.2, maxOutputTokens: 200 },
+              }),
+            }
+          );
+          if (trRes.ok) {
+            const trJson = (await trRes.json()) as any;
+            const raw = trJson?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+            const match = raw.match(/\{[\s\S]*\}/);
+            if (match) {
+              const parsed = JSON.parse(match[0]);
+              if (parsed.nameKo) finalNameKo = parsed.nameKo;
+              if (parsed.descriptionKo) finalDescKo = parsed.descriptionKo;
+            }
+          }
+        } catch {
+          // fallback to English
+        }
+      }
+    }
+
+    let computedPriceUsd = Number(priceUsd);
+    if (!computedPriceUsd && priceDisplay) {
+      const num = parseFloat(String(priceDisplay).replace(/[^0-9.]/g, ''));
+      if (!Number.isNaN(num) && num > 0) {
+        computedPriceUsd = String(priceDisplay).includes('₹') || num >= 100
+          ? Number((num / 84.5).toFixed(2))
+          : num;
+      }
+    }
+
+    const slug = `${nameEn.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString().slice(-4)}`;
+    const product = await prisma.product.create({
+      data: {
+        slug,
+        nameEn,
+        nameKo: finalNameKo || nameEn,
+        descriptionEn: descriptionEn || '',
+        descriptionKo: finalDescKo,
+        category: category || 'skincare',
+        imageUrl: imageUrl || null,
+        status: status || 'nuri_editorial',
+        priceUsd: computedPriceUsd || 19.99,
+        offers: affiliateUrl
+          ? {
+              create: [
+                {
+                  retailer: retailer || 'Amazon.in',
+                  affiliateUrl,
+                  priceDisplay: priceDisplay || `$${priceUsd || 19.99}`,
+                  countryCodes: countryCodes?.length ? countryCodes : ['IN', 'GLOBAL'],
+                },
+              ],
+            }
+          : undefined,
+      },
+      include: { offers: true },
+    });
+    invalidateCachePrefix('products:');
+    invalidateCachePrefix('reels:');
+    res.status(201).json(product);
+  } catch (err) {
+    console.error('POST /api/admin/products error:', err);
+    res.status(500).json({ error: 'Failed to create product' });
+  }
+});
+
+// Helper: rotate through all GEMINI* env vars (GEMINI_API_KEYS, GEMINI_API_KEY, GEMINI_API_KEY_1..N)
+let geminiKeyIdx = 0;
+function getGeminiKeys(): string[] {
+  const multi = (process.env.GEMINI_API_KEYS || '')
+    .split(',')
+    .map((k) => k.trim())
+    .filter(Boolean);
+  for (const [k, v] of Object.entries(process.env)) {
+    if (k.toUpperCase().startsWith('GEMINI') && k !== 'GEMINI_API_KEYS' && v?.trim()) {
+      const val = v.trim();
+      if (!multi.includes(val)) multi.push(val);
+    }
+  }
+  if (multi.length <= 1) return multi;
+  const rotated = [...multi.slice(geminiKeyIdx % multi.length), ...multi.slice(0, geminiKeyIdx % multi.length)];
+  geminiKeyIdx = (geminiKeyIdx + 1) % multi.length;
+  return rotated;
+}
+
+// 12. K-Beauty AI Skin Advisor (Gemini Vision)
+app.post('/api/kbeauty/analyze', async (req, res) => {
+  try {
+    const { skinType = 'Combination', concerns = [], imageBase64, mimeType = 'image/jpeg' } = req.body as {
+      skinType?: string;
+      concerns?: string[];
+      imageBase64?: string;
+      mimeType?: string;
+    };
+
+    const aiKey = hashInputs('kbeauty-analyze', { skinType, concerns, imageBase64: imageBase64 || '', mimeType });
+    const cachedAi = getAiCached(aiKey);
+    if (cachedAi) return res.json(cachedAi);
+
+    const skincareProducts = await prisma.product.findMany({
+      where: { category: 'skincare' },
+      include: { offers: { where: { available: true } } },
+    });
+
+    const keys = getGeminiKeys();
+    const catalogSummary = skincareProducts.map((p) => ({
+      id: p.id,
+      name: p.nameEn,
+      description: p.descriptionEn,
+    }));
+
+    let analysisText = '';
+    let recommendedIds: string[] = [];
+    let modelUsed = 'fallback';
+    let lastError = keys.length === 0 ? 'No GEMINI_API_KEY configured in .env' : '';
+
+    if (keys.length > 0) {
+      const prompt = `You are NURI's Korean skincare (K-Beauty) specialist.
+User's self-reported skin type: ${skinType}.
+User's concerns: ${concerns.length ? concerns.join(', ') : 'General glow & hydration'}.
+Available NURI K-Beauty catalog: ${JSON.stringify(catalogSummary)}.
+
+Analyze the user's skin (including the attached photo if provided) and respond ONLY with valid JSON (no markdown fences) in this exact shape:
+{
+  "summary": "2-3 concise, friendly sentences analyzing their skin needs and suggesting a K-beauty routine.",
+  "routineSteps": ["Step 1: ...", "Step 2: ...", "Step 3: ..."],
+  "recommendedProductIds": ["id1", "id2"]
+}
+Only include product IDs from the provided catalog. If the catalog is empty, return an empty array for recommendedProductIds.`;
+
+      const parts: any[] = [{ text: prompt }];
+      if (imageBase64) {
+        const cleanBase64 = imageBase64.replace(/^data:[^;]+;base64,/, '');
+        parts.push({
+          inlineData: {
+            mimeType,
+            data: cleanBase64,
+          },
+        });
+      }
+
+      const candidateModels = ['gemini-3.1-flash-lite', 'gemini-3-flash'];
+      for (const apiKey of keys) {
+        for (const model of candidateModels) {
+          try {
+            const geminiRes = await fetchWithTimeout(
+              `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  contents: [{ parts }],
+                  generationConfig: { temperature: 0.4, maxOutputTokens: 500 },
+                }),
+              }
+            );
+
+            if (!geminiRes.ok) {
+              const errBody = await geminiRes.text();
+              lastError = `${model} (${geminiRes.status}): ${errBody.slice(0, 120)}`;
+              console.warn(`[Gemini] ${lastError}`);
+              continue;
+            }
+            const json = (await geminiRes.json()) as any;
+            const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+            const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+            if (!jsonMatch) {
+              lastError = `${model} returned non-JSON`;
+              console.warn(`[Gemini] ${lastError}:`, rawText.slice(0, 180));
+              continue;
+            }
+            const parsed = JSON.parse(jsonMatch[0]);
+            analysisText = parsed.summary || '';
+            recommendedIds = Array.isArray(parsed.recommendedProductIds) ? parsed.recommendedProductIds : [];
+            modelUsed = model;
+            const payload = {
+              model: modelUsed,
+              summary: analysisText,
+              routineSteps: Array.isArray(parsed.routineSteps) ? parsed.routineSteps : [],
+              recommendations: skincareProducts.filter((p) => recommendedIds.includes(p.id)).length
+                ? skincareProducts.filter((p) => recommendedIds.includes(p.id))
+                : skincareProducts.slice(0, 3),
+            };
+            setAiCached(aiKey, payload);
+            return res.json(payload);
+          } catch (e) {
+            console.warn(`[Gemini] ${model} error:`, e);
+          }
+        }
+      }
+    }
+
+    // Graceful fallback if API key is missing or quota is reached
+    return res.json({
+      model: modelUsed,
+      errorReason: lastError || undefined,
+      summary: `For ${skinType.toLowerCase()} skin${concerns.length ? ` focusing on ${concerns.join(', ').toLowerCase()}` : ''}, a gentle K-beauty barrier-first routine works best: low-pH cleansing, hydrating essence, and daily SPF.`,
+      routineSteps: [
+        'Cleanse gently without stripping natural oils.',
+        'Layer a hydrating Korean essence or soothing serum.',
+        'Seal with lightweight moisturizer and broad-spectrum sunscreen.',
+      ],
+      recommendations: skincareProducts.slice(0, 3),
+    });
+  } catch (err) {
+    console.error('POST /api/kbeauty/analyze error:', err);
+    res.status(500).json({ error: 'Failed to analyze skin profile' });
+  }
+});
+
+// 13. K-Beauty Routine Chat Follow-up
+app.post('/api/kbeauty/chat', async (req, res) => {
+  try {
+    const { message, skinType = 'Combination', concerns = [], history = [] } = req.body as {
+      message: string;
+      skinType?: string;
+      concerns?: string[];
+      history?: { role: string; text: string }[];
+    };
+
+    const aiKey = hashInputs('kbeauty-chat', { message, skinType, concerns, history });
+    const cachedAi = getAiCached(aiKey);
+    if (cachedAi) return res.json(cachedAi);
+
+    const keys = getGeminiKeys();
+    const apiKey = keys[0];
+    if (apiKey) {
+      const context = `You are NURI's K-Beauty routine assistant. User skin type: ${skinType}. Concerns: ${concerns.join(', ') || 'general care'}.
+Recent conversation: ${JSON.stringify(history.slice(-4))}
+User question: ${message}
+Reply concisely in 2-4 sentences explaining when and how to use K-beauty products safely.`;
+
+      const candidateModels = ['gemini-3.1-flash-lite', 'gemini-3-flash'];
+      for (const model of candidateModels) {
+        try {
+          const geminiRes = await fetchWithTimeout(
+            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: context }] }],
+                generationConfig: { temperature: 0.5, maxOutputTokens: 250 },
+              }),
+            }
+          );
+          if (!geminiRes.ok) continue;
+          const json = (await geminiRes.json()) as any;
+          const reply = json?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+          if (reply) {
+            const payload = { reply, model };
+            setAiCached(aiKey, payload);
+            return res.json(payload);
+          }
+        } catch {
+          // try next model
+        }
+      }
+    }
+
+    return res.json({
+      model: 'fallback',
+      reply: `For ${skinType.toLowerCase()} skin, apply lighter water-based essences first on damp skin, followed by targeted serums, and seal with moisturizer (plus SPF 50+ every morning).`,
+    });
+  } catch (err) {
+    console.error('POST /api/kbeauty/chat error:', err);
+    res.status(500).json({ error: 'Chat failed' });
+  }
+});
+
+// Helper: rotate through all WEARO* env vars (WEARO_API_KEY, WEARO_API_KEY_1..N)
+let wearoKeyIdx = 0;
+function getWearoKeys(): string[] {
+  const multi: string[] = [];
+  for (const [k, v] of Object.entries(process.env)) {
+    if (k.toUpperCase().startsWith('WEARO') && v?.trim()) {
+      const val = v.trim();
+      if (!multi.includes(val)) multi.push(val);
+    }
+  }
+  if (multi.length <= 1) return multi;
+  const rotated = [...multi.slice(wearoKeyIdx % multi.length), ...multi.slice(0, wearoKeyIdx % multi.length)];
+  wearoKeyIdx = (wearoKeyIdx + 1) % multi.length;
+  return rotated;
+}
+
+// 14. K-Fashion Virtual Try-On (Wearo API + Key Rotation + Gemini Stylist Fallback)
+app.post('/api/kfashion/tryon', async (req, res) => {
+  try {
+    const { productId, personImageBase64 } = req.body as {
+      productId: string;
+      personImageBase64?: string;
+    };
+
+    const product = await prisma.product.findUnique({ where: { id: productId } });
+    if (!product) return res.status(404).json({ error: 'Product not found' });
+
+    const wearoKeys = getWearoKeys();
+    const keys = getGeminiKeys();
+    if (!product.imageUrl) {
+      return res.json({ fallback: true, imageDataUrl: null, model: 'fallback' });
+    }
+
+    const defaultModelUrl = 'https://smartduke.studio/demo/hale/img/wear-04.webp';
+    const userPhotoInput = personImageBase64 || defaultModelUrl;
+
+    const aiKey = hashInputs('kfashion-tryon', {
+      productId,
+      garmentImageUrl: product.imageUrl,
+      personImage: userPhotoInput,
+    });
+    const cachedAi = getAiCached(aiKey);
+    if (cachedAi) return res.json(cachedAi);
+
+    // 1. Try Wearo Virtual Try-On API with key rotation
+    for (const wKey of wearoKeys) {
+      try {
+        const wearoRes = await fetchWithTimeout('https://api.wearo.io/functions/v1/tryon-api', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-API-Key': wKey,
+          },
+          body: JSON.stringify({
+            userPhoto: userPhotoInput,
+            productImage: product.imageUrl,
+          }),
+        });
+
+        if (!wearoRes.ok) {
+          const errTxt = await wearoRes.text();
+          console.warn(`[Wearo] failed (${wearoRes.status}):`, errTxt.slice(0, 200));
+          continue;
+        }
+
+        const wJson = (await wearoRes.json()) as any;
+        const resultImg =
+          wJson?.imageUrl ||
+          wJson?.resultUrl ||
+          wJson?.outputUrl ||
+          wJson?.tryOnImageUrl ||
+          wJson?.image ||
+          wJson?.url ||
+          wJson?.data?.imageUrl;
+
+        if (resultImg) {
+          const payload = {
+            fallback: false,
+            model: 'wearo-vton',
+            imageDataUrl: resultImg,
+          };
+          setAiCached(aiKey, payload);
+          return res.json(payload);
+        }
+        console.warn('[Wearo] unexpected response shape:', JSON.stringify(wJson).slice(0, 200));
+      } catch (e) {
+        console.warn('[Wearo] error:', e);
+      }
+    }
+
+    if (!keys.length) {
+      return res.json({ fallback: true, imageDataUrl: null, model: 'fallback' });
+    }
+
+    // Fetch garment image as base64
+    const garmentRes = await fetchWithTimeout(product.imageUrl);
+    if (!garmentRes.ok) {
+      return res.json({ fallback: true, imageDataUrl: null, model: 'fallback' });
+    }
+    const garmentBuf = Buffer.from(await garmentRes.arrayBuffer());
+    const garmentMime = garmentRes.headers.get('content-type') || 'image/jpeg';
+
+    // Person image: user's photo or default NURI standing model
+    let personBase64 = personImageBase64?.replace(/^data:[^;]+;base64,/, '');
+    let personMime = 'image/jpeg';
+    if (!personBase64) {
+      const modelRes = await fetchWithTimeout('https://smartduke.studio/demo/hale/img/wear-04.webp');
+      if (modelRes.ok) {
+        personBase64 = Buffer.from(await modelRes.arrayBuffer()).toString('base64');
+        personMime = 'image/webp';
+      }
+    }
+
+    if (!personBase64) {
+      // Fallback when image-gen models hit free-tier 429/403: generate AI Fit & Styling Match with gemini-2.5-flash
+    for (const key of keys) {
+      try {
+        const styleRes = await fetchWithTimeout(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${key}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [
+                {
+                  parts: [
+                    {
+                      text: `You are NURI's Seoul K-Fashion stylist. Look at the person in the first image and the garment (${product.nameEn} - ${product.descriptionEn}) in the second image. Give a concise 2-sentence fit & styling recommendation (how it suits them and what to pair it with).`,
+                    },
+                    { inlineData: { mimeType: personMime, data: personBase64 } },
+                    { inlineData: { mimeType: garmentMime, data: garmentBuf.toString('base64') } },
+                  ],
+                },
+              ],
+              generationConfig: { temperature: 0.5, maxOutputTokens: 160 },
+            }),
+          }
+        );
+        if (styleRes.ok) {
+          const sJson = (await styleRes.json()) as any;
+          const stylingNote = sJson?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+          if (stylingNote) {
+            return res.json({
+              fallback: true,
+              imageDataUrl: null,
+              model: 'gemini-3.1-flash-lite',
+              stylingNote,
+            });
+          }
+        }
+      } catch {
+        // try next key
+      }
+    }
+
+    return res.json({ fallback: true, imageDataUrl: null, model: 'fallback' });
+    }
+
+    const prompt = `Dress the person in the first image in the exact clothing item (${product.nameEn}) shown in the second image. Keep the person's face, pose, body proportions, and clean light studio background unchanged. Output a photorealistic full-body studio fashion photo.`;
+    const imageModels = ['gemini-2.5-flash-image', 'gemini-2.0-flash-exp-image-generation'];
+
+    for (const key of keys) {
+      for (const model of imageModels) {
+        try {
+          const geminiRes = await fetchWithTimeout(
+            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [
+                  {
+                    parts: [
+                      { text: prompt },
+                      { inlineData: { mimeType: personMime, data: personBase64 } },
+                      { inlineData: { mimeType: garmentMime, data: garmentBuf.toString('base64') } },
+                    ],
+                  },
+                ],
+                generationConfig: { responseModalities: ['IMAGE', 'TEXT'] },
+              }),
+            }
+          );
+
+          if (!geminiRes.ok) {
+            const errTxt = await geminiRes.text();
+            console.warn(`[NanoBanana] ${model} failed (${geminiRes.status}):`, errTxt.slice(0, 180));
+            continue;
+          }
+
+          const json = (await geminiRes.json()) as any;
+          const parts = json?.candidates?.[0]?.content?.parts || [];
+          const imgPart = parts.find((p: any) => p.inlineData?.data);
+          if (imgPart?.inlineData?.data) {
+            const outMime = imgPart.inlineData.mimeType || 'image/png';
+            const payload = {
+              fallback: false,
+              model,
+              imageDataUrl: `data:${outMime};base64,${imgPart.inlineData.data}`,
+            };
+            setAiCached(aiKey, payload);
+            return res.json(payload);
+          }
+        } catch {
+          // try next model/key
+        }
+      }
+    }
+
+    // Fallback when image-gen models hit free-tier 429/403: generate AI Fit & Styling Match with gemini-2.5-flash
+    for (const key of keys) {
+      try {
+        const styleRes = await fetchWithTimeout(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${key}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [
+                {
+                  parts: [
+                    {
+                      text: `You are NURI's Seoul K-Fashion stylist. Look at the person in the first image and the garment (${product.nameEn} - ${product.descriptionEn}) in the second image. Give a concise 2-sentence fit & styling recommendation (how it suits them and what to pair it with).`,
+                    },
+                    { inlineData: { mimeType: personMime, data: personBase64 } },
+                    { inlineData: { mimeType: garmentMime, data: garmentBuf.toString('base64') } },
+                  ],
+                },
+              ],
+              generationConfig: { temperature: 0.5, maxOutputTokens: 160 },
+            }),
+          }
+        );
+        if (styleRes.ok) {
+          const sJson = (await styleRes.json()) as any;
+          const stylingNote = sJson?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+          if (stylingNote) {
+            return res.json({
+              fallback: true,
+              imageDataUrl: null,
+              model: 'gemini-3.1-flash-lite',
+              stylingNote,
+            });
+          }
+        }
+      } catch {
+        // try next key
+      }
+    }
+
+    return res.json({ fallback: true, imageDataUrl: null, model: 'fallback' });
+  } catch (err) {
+    console.error('POST /api/kfashion/tryon error:', err);
+    res.status(500).json({ error: 'Try-on generation failed' });
+  }
+});
+
+const server = app.listen(PORT, () => {
+  console.log(`NURI backend running on http://localhost:${PORT}`);
+  console.log(`[Gemini] Loaded ${getGeminiKeys().length} API key(s) from environment`);
+  console.log(`[Wearo] Loaded ${getWearoKeys().length} API key(s) from environment`);
+});
+
+// Graceful Shutdown Handler For Zero-Downtime Restarts
+function shutdown(signal: string) {
+  console.log(`[Server] Received ${signal}, closing gracefully...`);
+  server.close(async () => {
+    await prisma.$disconnect();
+    process.exit(0);
+  });
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
