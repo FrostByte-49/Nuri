@@ -1,0 +1,36 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --nuri-bg: #ebe7e0;
+    --nuri-bg-2: #e0dbd2;
+    --nuri-paper: #f6f4ef;
+    --nuri-ink: #151412;
+    --nuri-muted: #6f6a62;
+    --nuri-line: rgba(21, 20, 18, 0.14);
+  }
+
+  body {
+    font-family: 'Inter Tight', 'Noto Sans KR', ui-sans-serif, system-ui, sans-serif;
+    background-color: var(--nuri-bg);
+    color: var(--nuri-ink);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .font-display {
+    font-family: 'Instrument Serif', 'Noto Serif KR', Georgia, serif;
+  }
+
+  .font-mono-label {
+    font-family: 'DM Mono', monospace;
+  }
+}
+
+/* Hide Scrollbar For Vertical Reel Snap Feed */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
