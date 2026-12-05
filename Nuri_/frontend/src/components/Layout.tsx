@@ -36,7 +36,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     { to: '/shop', label: t('Store', '스토어'), icon: ShoppingBag },
     { to: '/reels', label: t('Reels', '릴스'), icon: Film },
     { to: '/magazine', label: t('Magazine', '매거진'), icon: Newspaper },
-    { to: '/myspace', label: t('Saved', '저장됨'), icon: Bookmark },
+    { to: '/myspace', label: t('Profile', '프로필'), icon: Bookmark },
     ...(isAdmin ? [{ to: '/creator', label: t('Admin', '관리자'), icon: BarChart3 }] : []),
   ];
 
