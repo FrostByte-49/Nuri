@@ -1,0 +1,29 @@
+name: NURI CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Build Backend
+        working-directory: Nuri_/backend
+        run: |
+          npm ci
+          npx prisma generate
+          npm run build
+
+      - name: Build Frontend
+        working-directory: Nuri_/frontend
+        run: |
+          npm ci
+          npm run build
