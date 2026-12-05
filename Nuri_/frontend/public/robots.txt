@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /
+Allow: /shop
+Allow: /reels
+Allow: /magazine
+Disallow: /auth
+Disallow: /myspace
+Disallow: /creator
+
+Sitemap: /sitemap.xml
