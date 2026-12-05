@@ -7,4 +7,4 @@ Disallow: /auth
 Disallow: /myspace
 Disallow: /creator
 
-Sitemap: /sitemap.xml
+Sitemap: https://trynuri.vercel.app/sitemap.xml

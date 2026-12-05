@@ -15,10 +15,16 @@ const PORT = process.env.PORT || 4000;
 // Trust Reverse Proxy Headers For Accurate Client IP Rate Limiting
 app.set('trust proxy', 1);
 
+const allowedOrigins = [
+  process.env.FRONTEND_URL,
+  'https://trynuri.vercel.app',
+  'http://localhost:5173',
+].filter(Boolean) as string[];
+
 app.use(helmet());
 app.use(
   cors({
-    origin: process.env.FRONTEND_URL || '*',
+    origin: allowedOrigins.length ? allowedOrigins : '*',
     credentials: true,
   })
 );
