@@ -1,0 +1,188 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Creator {
+  id        String   @id @default(cuid())
+  name      String
+  handle    String   @unique
+  bioEn     String?
+  bioKo     String?
+  avatarUrl String?
+  links     Json?
+  videos    Video[]
+  createdAt DateTime @default(now())
+}
+
+model Dish {
+  id            String   @id @default(cuid())
+  slug          String   @unique
+  nameEn        String
+  nameKo        String
+  contextEn     String
+  contextKo     String
+  origin        String?
+  flavorProfile String?
+  howEatenEn    String?
+  howEatenKo    String?
+  imageUrl      String?
+  videos        Video[]
+  recipes       Recipe[]
+  createdAt     DateTime @default(now())
+}
+
+model Video {
+  id          String            @id @default(cuid())
+  creatorId   String
+  creator     Creator           @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  dishId      String?
+  dish        Dish?             @relation(fields: [dishId], references: [id], onDelete: SetNull)
+  titleEn     String
+  titleKo     String
+  captionEn   String
+  captionKo   String
+  videoSource String            @default("self_hosted") // "Self_hosted" | "Instagram_embed"
+  videoUrl    String
+  posterUrl   String?
+  originalUrl String?
+  category    String            // "Street_food" | "Comfort_food" | "Snacks" | "Desserts"
+  durationSec Int               @default(45)
+  featured    Boolean           @default(false)
+  productTags VideoProductTag[]
+  clickEvents ClickEvent[]
+  createdAt   DateTime          @default(now())
+}
+
+model Recipe {
+  id           String       @id @default(cuid())
+  dishId       String
+  dish         Dish         @relation(fields: [dishId], references: [id], onDelete: Cascade)
+  servings     Int          @default(2)
+  prepTimeMin  Int          @default(10)
+  cookTimeMin  Int          @default(20)
+  difficulty   String       @default("easy") // "Easy" | "Medium" | "Hard"
+  ingredients  Json         // [{ Key, NameEn, NameKo, Amount, Unit, ProductId?, SubstitutionEn?, SubstitutionKo? }]
+  stepsEn      Json         // String[]
+  stepsKo      Json         // String[]
+  dietaryNotes String?
+  verified     Boolean      @default(false)
+  clickEvents  ClickEvent[]
+  createdAt    DateTime     @default(now())
+}
+
+model Product {
+  id            String              @id @default(cuid())
+  slug          String              @unique
+  nameEn        String
+  nameKo        String
+  descriptionEn String
+  descriptionKo String
+  category      String              // "Ingredients" | "Snacks" | "Drinks" | "Cookware" | "Tableware"
+  imageUrl      String?
+  status        String              @default("nuri_editorial") // "Love_soo_pick" | "Nuri_editorial"
+  priceUsd      Float               @default(9.99)
+  videoTags     VideoProductTag[]
+  offers        ProductOffer[]
+  ingredients   IngredientProduct[]
+  clickEvents   ClickEvent[]
+  createdAt     DateTime            @default(now())
+}
+
+model VideoProductTag {
+  id           String  @id @default(cuid())
+  videoId      String
+  video        Video   @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  productId    String
+  product      Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  startSeconds Int
+  endSeconds   Int
+  labelEn      String?
+  labelKo      String?
+
+  @@index([videoId])
+}
+
+model ProductOffer {
+  id            String       @id @default(cuid())
+  productId     String
+  product       Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  retailer      String
+  countryCodes  String[]     // E.G. ["US", "CA", "GB", "IN", "KR", "GLOBAL"]
+  affiliateUrl  String
+  priceDisplay  String?
+  available     Boolean      @default(true)
+  lastCheckedAt DateTime     @default(now())
+  clickEvents   ClickEvent[]
+
+  @@index([productId])
+}
+
+model IngredientProduct {
+  id                 String   @id @default(cuid())
+  ingredientKey      String
+  productId          String
+  product            Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  substitutionNoteEn String?
+  substitutionNoteKo String?
+}
+
+model Collection {
+  id            String   @id @default(cuid())
+  slug          String   @unique
+  titleEn       String
+  titleKo       String
+  descriptionEn String
+  descriptionKo String
+  imageUrl      String?
+  productIds    String[]
+  createdAt     DateTime @default(now())
+}
+
+model ClickEvent {
+  id        String        @id @default(cuid())
+  productId String
+  product   Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
+  offerId   String?
+  offer     ProductOffer? @relation(fields: [offerId], references: [id], onDelete: SetNull)
+  videoId   String?
+  video     Video?        @relation(fields: [videoId], references: [id], onDelete: SetNull)
+  recipeId  String?
+  recipe    Recipe?       @relation(fields: [recipeId], references: [id], onDelete: SetNull)
+  source    String        @default("reel") // "Reel" | "Recipe" | "Shop" | "List"
+  country   String        @default("US")
+  createdAt DateTime      @default(now())
+
+  @@index([createdAt])
+  @@index([videoId])
+  @@index([productId])
+}
+
+model DailyClickStat {
+  id          String   @id @default(cuid())
+  date        String   // YYYY-MM-DD
+  country     String
+  clicks      Int      @default(0)
+  estEarnings Float    @default(0)
+  updatedAt   DateTime @updatedAt
+
+  @@unique([date, country])
+}
+
+model MagazinePost {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  titleEn     String
+  titleKo     String
+  summaryEn   String
+  summaryKo   String
+  contentEn   String
+  contentKo   String
+  category    String   // "Kpop" | "Idols" | "Culture" | "Food_news"
+  imageUrl    String?
+  publishedAt DateTime @default(now())
+}
