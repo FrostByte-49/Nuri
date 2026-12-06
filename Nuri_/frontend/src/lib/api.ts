@@ -6,21 +6,25 @@ export const API_BASE =
 const getCache = new Map<string, { data: unknown; expiresAt: number }>();
 const CLIENT_CACHE_TTL_MS = 30_000;
 
-export async function apiGet<T>(path: string): Promise<T> {
-  const cached = getCache.get(path);
-  if (cached && Date.now() < cached.expiresAt) {
-    return cached.data as T;
+export async function apiGet<T>(path: string, noCache = false): Promise<T> {
+  if (!noCache) {
+    const cached = getCache.get(path);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.data as T;
+    }
   }
   const res = await fetch(`${API_BASE}${path}`, {
     signal: AbortSignal.timeout(20000),
   });
   if (!res.ok) throw new Error(`API error ${res.status}: ${path}`);
   const data = (await res.json()) as T;
-  if (getCache.size >= 100) {
-    const oldest = getCache.keys().next().value;
-    if (oldest !== undefined) getCache.delete(oldest);
+  if (!noCache) {
+    if (getCache.size >= 100) {
+      const oldest = getCache.keys().next().value;
+      if (oldest !== undefined) getCache.delete(oldest);
+    }
+    getCache.set(path, { data, expiresAt: Date.now() + CLIENT_CACHE_TTL_MS });
   }
-  getCache.set(path, { data, expiresAt: Date.now() + CLIENT_CACHE_TTL_MS });
   return data;
 }
 

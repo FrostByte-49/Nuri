@@ -1201,6 +1201,69 @@ app.post('/api/kfashion/tryon', async (req, res) => {
   }
 });
 
+// 15. User Saved Products & Reels (Persisted In PostgreSQL)
+app.get('/api/saved/:userId', async (req, res) => {
+  try {
+    const userId = String(req.params.userId || '').trim();
+    if (!userId || userId === 'guest') {
+      return res.json({ productIds: [], reelIds: [] });
+    }
+    const [products, reels] = await Promise.all([
+      prisma.savedProduct.findMany({ where: { userId }, select: { productId: true }, orderBy: { createdAt: 'desc' } }),
+      prisma.savedReel.findMany({ where: { userId }, select: { videoId: true }, orderBy: { createdAt: 'desc' } }),
+    ]);
+    res.json({
+      productIds: products.map((p) => p.productId),
+      reelIds: reels.map((r) => r.videoId),
+    });
+  } catch (err) {
+    console.error('GET /api/saved/:userId error:', err);
+    res.status(500).json({ error: 'Failed to load saved items' });
+  }
+});
+
+app.post('/api/saved/products/toggle', async (req, res) => {
+  try {
+    const { userId, productId } = req.body as { userId?: string; productId?: string };
+    if (!userId || !productId || userId === 'guest') {
+      return res.status(400).json({ error: 'userId and productId are required' });
+    }
+    const existing = await prisma.savedProduct.findUnique({
+      where: { userId_productId: { userId, productId } },
+    });
+    if (existing) {
+      await prisma.savedProduct.delete({ where: { id: existing.id } });
+      return res.json({ saved: false });
+    }
+    await prisma.savedProduct.create({ data: { userId, productId } });
+    return res.json({ saved: true });
+  } catch (err) {
+    console.error('POST /api/saved/products/toggle error:', err);
+    res.status(500).json({ error: 'Failed to toggle saved product' });
+  }
+});
+
+app.post('/api/saved/reels/toggle', async (req, res) => {
+  try {
+    const { userId, videoId } = req.body as { userId?: string; videoId?: string };
+    if (!userId || !videoId || userId === 'guest') {
+      return res.status(400).json({ error: 'userId and videoId are required' });
+    }
+    const existing = await prisma.savedReel.findUnique({
+      where: { userId_videoId: { userId, videoId } },
+    });
+    if (existing) {
+      await prisma.savedReel.delete({ where: { id: existing.id } });
+      return res.json({ saved: false });
+    }
+    await prisma.savedReel.create({ data: { userId, videoId } });
+    return res.json({ saved: true });
+  } catch (err) {
+    console.error('POST /api/saved/reels/toggle error:', err);
+    res.status(500).json({ error: 'Failed to toggle saved reel' });
+  }
+});
+
 const server = app.listen(PORT, () => {
   console.log(`NURI backend running on http://localhost:${PORT}`);
   console.log(`[Gemini] Loaded ${getGeminiKeys().length} API key(s) from environment`);

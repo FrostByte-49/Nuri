@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
+import { apiGet, apiPost } from '../lib/api';
 
 export type Lang = 'en' | 'ko';
 export type Country = 'US' | 'CA' | 'GB' | 'IN' | 'KR';
@@ -67,6 +68,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const uid = user?.id || 'guest';
     setSavedReels(JSON.parse(localStorage.getItem(`nuri_saved_reels_${uid}`) || '[]'));
     setSavedProducts(JSON.parse(localStorage.getItem(`nuri_saved_products_${uid}`) || '[]'));
+    if (user?.id) {
+      apiGet<{ productIds: string[]; reelIds: string[] }>(`/api/saved/${user.id}`, true)
+        .then((res) => {
+          if (Array.isArray(res.productIds)) setSavedProducts(res.productIds);
+          if (Array.isArray(res.reelIds)) setSavedReels(res.reelIds);
+        })
+        .catch(() => {
+          // Keep LocalStorage Fallback If Backend Is Unreachable
+        });
+    }
   }, [user?.id]);
 
   useEffect(() => localStorage.setItem('nuri_lang', lang), [lang]);
@@ -82,6 +93,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const toggleItem = (setter: React.Dispatch<React.SetStateAction<string[]>>, id: string) => {
     setter((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const toggleSaveProduct = (id: string) => {
+    toggleItem(setSavedProducts, id);
+    if (user?.id) {
+      apiPost('/api/saved/products/toggle', { userId: user.id, productId: id }).catch(console.error);
+    }
+  };
+
+  const toggleSaveReel = (id: string) => {
+    toggleItem(setSavedReels, id);
+    if (user?.id) {
+      apiPost('/api/saved/reels/toggle', { userId: user.id, videoId: id }).catch(console.error);
+    }
   };
 
   const saveShoppingList = (name: string, items: { recipeId: string; servings: number; title: string }[]) => {
@@ -113,11 +138,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         searchQuery,
         setSearchQuery,
         savedReels,
-        toggleSaveReel: (id) => toggleItem(setSavedReels, id),
+        toggleSaveReel,
         savedRecipes,
         toggleSaveRecipe: (id) => toggleItem(setSavedRecipes, id),
         savedProducts,
-        toggleSaveProduct: (id) => toggleItem(setSavedProducts, id),
+        toggleSaveProduct,
         savedLists,
         saveShoppingList,
       }}

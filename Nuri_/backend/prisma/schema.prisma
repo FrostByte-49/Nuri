@@ -55,6 +55,7 @@ model Video {
   featured    Boolean           @default(false)
   productTags VideoProductTag[]
   clickEvents ClickEvent[]
+  savedBy     SavedReel[]
   createdAt   DateTime          @default(now())
 }
 
@@ -90,6 +91,7 @@ model Product {
   offers        ProductOffer[]
   ingredients   IngredientProduct[]
   clickEvents   ClickEvent[]
+  savedBy       SavedProduct[]
   createdAt     DateTime            @default(now())
 }
 
@@ -185,4 +187,26 @@ model MagazinePost {
   category    String   // "Kpop" | "Idols" | "Culture" | "Food_news"
   imageUrl    String?
   publishedAt DateTime @default(now())
+}
+
+model SavedProduct {
+  id        String   @id @default(cuid())
+  userId    String
+  productId String
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, productId])
+  @@index([userId])
+}
+
+model SavedReel {
+  id        String   @id @default(cuid())
+  userId    String
+  videoId   String
+  video     Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, videoId])
+  @@index([userId])
 }

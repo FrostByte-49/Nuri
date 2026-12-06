@@ -74,7 +74,7 @@ export const MySpacePage: React.FC = () => {
 
       {/* ===== Profile Masthead ===== */}
       <section className="w-full bg-[#f0ede6] border-b border-[#151412]/10">
-        <div className="w-full px-4 sm:px-6 lg:px-8 py-10 lg:py-14">
+        <div className="w-full px-4 sm:px-6 lg:px-8 py-12">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
 
             {/* Left: Identity */}
