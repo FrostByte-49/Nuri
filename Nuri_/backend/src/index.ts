@@ -1681,21 +1681,36 @@ app.post('/api/travel/plan', aiLimiter, async (req, res) => {
     const cachedAi = getAiCached(aiKey);
     if (cachedAi) return res.json(cachedAi);
 
+    try {
+      const dbCached = await prisma.travelPlan.findUnique({ where: { cacheKey: aiKey } });
+      if (dbCached && dbCached.planJson) {
+        const payload = { ...(dbCached.planJson as object), id: dbCached.id, cacheKey: aiKey, isSaved: dbCached.isSaved };
+        setAiCached(aiKey, payload);
+        return res.json(payload);
+      }
+    } catch (dbErr) {
+      console.warn('[Travel DB Cache Lookup]', dbErr);
+    }
+
     const destMap = Object.fromEntries(DESTINATIONS.map((d) => [d.id, d]));
     const souvMap = Object.fromEntries(SOUVENIRS.map((s) => [s.id, s]));
 
     const budgetSouvenirRange: Record<string, { en: string; ko: string }> = {
       budget: {
-        en: `Approx. ₩${(40000 * safeTravelers).toLocaleString('en-US')}–₩${(80000 * safeTravelers).toLocaleString('en-US')} total souvenir budget`,
-        ko: `총 기념품 예상 예산 약 ₩${(40000 * safeTravelers).toLocaleString('en-US')}–₩${(80000 * safeTravelers).toLocaleString('en-US')}`,
+        en: `Approx. ₩${(40000 * safeTravelers).toLocaleString('en-US')} – ₩${(80000 * safeTravelers).toLocaleString('en-US')} total souvenir budget`,
+        ko: `총 기념품 예상 예산 약 ₩${(40000 * safeTravelers).toLocaleString('en-US')} – ₩${(80000 * safeTravelers).toLocaleString('en-US')}`,
       },
       mid: {
-        en: `Approx. ₩${(90000 * safeTravelers).toLocaleString('en-US')}–₩${(180000 * safeTravelers).toLocaleString('en-US')} total souvenir budget`,
-        ko: `총 기념품 예상 예산 약 ₩${(90000 * safeTravelers).toLocaleString('en-US')}–₩${(180000 * safeTravelers).toLocaleString('en-US')}`,
+        en: `Approx. ₩${(90000 * safeTravelers).toLocaleString('en-US')} – ₩${(180000 * safeTravelers).toLocaleString('en-US')} total souvenir budget`,
+        ko: `총 기념품 예상 예산 약 ₩${(90000 * safeTravelers).toLocaleString('en-US')} – ₩${(180000 * safeTravelers).toLocaleString('en-US')}`,
+      },
+      premium: {
+        en: `Approx. ₩${(150000 * safeTravelers).toLocaleString('en-US')} – ₩${(280000 * safeTravelers).toLocaleString('en-US')} total souvenir budget`,
+        ko: `총 기념품 예상 예산 약 ₩${(150000 * safeTravelers).toLocaleString('en-US')} – ₩${(280000 * safeTravelers).toLocaleString('en-US')}`,
       },
       luxury: {
-        en: `Approx. ₩${(200000 * safeTravelers).toLocaleString('en-US')}–₩${(400000 * safeTravelers).toLocaleString('en-US')}+ total souvenir budget`,
-        ko: `총 기념품 예상 예산 약 ₩${(200000 * safeTravelers).toLocaleString('en-US')}–₩${(400000 * safeTravelers).toLocaleString('en-US')}+`,
+        en: `Approx. ₩${(250000 * safeTravelers).toLocaleString('en-US')} – ₩${(450000 * safeTravelers).toLocaleString('en-US')}+ total souvenir budget`,
+        ko: `총 기념품 예상 예산 약 ₩${(250000 * safeTravelers).toLocaleString('en-US')} – ₩${(450000 * safeTravelers).toLocaleString('en-US')}+`,
       },
     };
 
@@ -1823,14 +1838,48 @@ Respond ONLY with valid JSON (no markdown fences):
           const parsed = JSON.parse(jsonMatch[0]);
           if (!Array.isArray(parsed.days) || !parsed.days.length) continue;
 
-          const payload = hydratePlan(
-            parsed.days,
-            parsed.titleEn || `${safeDays}-Day Curated Korea Itinerary`,
-            parsed.titleKo || `${safeDays}일 맞춤형 한국 여행 코스`,
-            parsed.summaryEn || 'Clustered by region for realistic pacing and local souvenir stops.',
-            parsed.summaryKo || '이동 동선을 최소화해 권역별로 구성한 맞춤 일정입니다.',
-            'gemini-3.1-flash-lite'
-          );
+          const payload = {
+            ...hydratePlan(
+              parsed.days,
+              parsed.titleEn || `${safeDays}-Day Curated Korea Itinerary`,
+              parsed.titleKo || `${safeDays}일 맞춤형 한국 여행 코스`,
+              parsed.summaryEn || 'Clustered by region for realistic pacing and local souvenir stops.',
+              parsed.summaryKo || '이동 동선을 최소화해 권역별로 구성한 맞춤 일정입니다.',
+              'gemini-3.1-flash-lite'
+            ),
+            cacheKey: aiKey,
+          };
+
+          try {
+            await prisma.travelPlan.upsert({
+              where: { cacheKey: aiKey },
+              update: {
+                titleEn: payload.titleEn,
+                titleKo: payload.titleKo,
+                summaryEn: payload.summaryEn,
+                summaryKo: payload.summaryKo,
+                planJson: payload as any,
+              },
+              create: {
+                userId: 'guest',
+                cacheKey: aiKey,
+                focusDestinationId,
+                daysCount: safeDays,
+                travelers: safeTravelers,
+                budgetTier,
+                interests: sortedInterests,
+                titleEn: payload.titleEn,
+                titleKo: payload.titleKo,
+                summaryEn: payload.summaryEn,
+                summaryKo: payload.summaryKo,
+                planJson: payload as any,
+                isSaved: false,
+              },
+            });
+          } catch (dbErr) {
+            console.warn('[Travel DB Cache Save]', dbErr);
+          }
+
           setAiCached(aiKey, payload);
           return res.json(payload);
         } catch {
@@ -1876,19 +1925,86 @@ Respond ONLY with valid JSON (no markdown fences):
       };
     });
 
-    return res.json(
-      hydratePlan(
+    return res.json({
+      ...hydratePlan(
         fallbackDays,
         `${safeDays}-Day Korea Route${focusDest ? ` · ${focusDest.nameEn}` : ''}`,
         `${safeDays}일 한국 여행 코스${focusDest ? ` · ${focusDest.nameKo}` : ''}`,
         `Clustered by region for ${safeTravelers} traveler(s) on a ${budgetTier} budget.`,
         `${safeTravelers}인 ${budgetTier} 예산에 맞춰 권역별로 구성한 한국 여행 일정입니다.`,
         'fallback'
-      )
-    );
+      ),
+      cacheKey: aiKey,
+    });
   } catch (err) {
     console.error('POST /api/travel/plan error:', err);
     res.status(500).json({ error: 'Failed to generate travel plan' });
+  }
+});
+
+app.get('/api/travel/saved', async (req, res) => {
+  try {
+    const userId = ((req.query.userId as string | undefined) || '').trim();
+    const rows = await prisma.travelPlan.findMany({
+      where: {
+        isSaved: true,
+        ...(userId && userId !== 'guest' ? { OR: [{ userId }, { userId: 'guest' }] } : {}),
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 30,
+    });
+    res.json(
+      rows.map((r) => ({
+        ...(r.planJson as object),
+        id: r.id,
+        cacheKey: r.cacheKey,
+        isSaved: true,
+        createdAt: r.createdAt,
+      }))
+    );
+  } catch (err) {
+    console.error('GET /api/travel/saved error:', err);
+    res.status(500).json({ error: 'Failed to load saved travel plans' });
+  }
+});
+
+app.post('/api/travel/save', async (req, res) => {
+  try {
+    const { userId = 'guest', cacheKey, plan } = req.body as {
+      userId?: string;
+      cacheKey?: string;
+      plan?: any;
+    };
+    if (!plan || !cacheKey) {
+      return res.status(400).json({ error: 'cacheKey and plan are required' });
+    }
+    const saved = await prisma.travelPlan.upsert({
+      where: { cacheKey },
+      update: {
+        userId,
+        isSaved: true,
+        planJson: plan,
+      },
+      create: {
+        userId,
+        cacheKey,
+        focusDestinationId: plan.focusDestinationId || '',
+        daysCount: Number(plan.daysCount) || 5,
+        travelers: Number(plan.travelers) || 2,
+        budgetTier: plan.budgetTier || 'mid',
+        interests: Array.isArray(plan.interests) ? plan.interests : [],
+        titleEn: plan.titleEn || 'Korea Travel Plan',
+        titleKo: plan.titleKo || '한국 여행 일정',
+        summaryEn: plan.summaryEn || '',
+        summaryKo: plan.summaryKo || '',
+        planJson: plan,
+        isSaved: true,
+      },
+    });
+    res.json({ saved: true, id: saved.id, cacheKey: saved.cacheKey });
+  } catch (err) {
+    console.error('POST /api/travel/save error:', err);
+    res.status(500).json({ error: 'Failed to save travel plan' });
   }
 });
 
