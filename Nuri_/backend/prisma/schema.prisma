@@ -236,3 +236,23 @@ model GeneratedRecipe {
   @@index([userId])
   @@index([videoId])
 }
+
+model TravelPlan {
+  id                 String   @id @default(cuid())
+  userId             String   @default("guest")
+  cacheKey           String   @unique
+  focusDestinationId String   @default("")
+  daysCount          Int
+  travelers          Int
+  budgetTier         String
+  interests          String[]
+  titleEn            String
+  titleKo            String
+  summaryEn          String
+  summaryKo          String
+  planJson           Json
+  isSaved            Boolean  @default(false)
+  createdAt          DateTime @default(now())
+
+  @@index([userId, isSaved])
+}
