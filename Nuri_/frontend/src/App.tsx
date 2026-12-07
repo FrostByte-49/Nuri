@@ -11,6 +11,8 @@ const ShopPage = lazy(() => import('./pages/ShopPage').then((m) => ({ default: m
 const MySpacePage = lazy(() => import('./pages/MySpacePage').then((m) => ({ default: m.MySpacePage })));
 const CreatorDashboardPage = lazy(() => import('./pages/AdminPage').then((m) => ({ default: m.CreatorDashboardPage })));
 const MagazinePage = lazy(() => import('./pages/MagazinePage').then((m) => ({ default: m.MagazinePage })));
+const RecipesPage = lazy(() => import('./pages/RecipesPage').then((m) => ({ default: m.RecipesPage })));
+const TravelPage = lazy(() => import('./pages/TravelPage').then((m) => ({ default: m.TravelPage })));
 
 const PageLoader = () => (
   <div className="min-h-[60vh] flex items-center justify-center text-xs font-mono-label uppercase tracking-[0.2em] text-[#6f6a62]">
@@ -34,6 +36,9 @@ export function App() {
                     <Routes>
                       <Route path="/home" element={<Navigate to="/shop" replace />} />
                       <Route path="/reels" element={<ReelsPage />} />
+                      <Route path="/recipes" element={<RecipesPage />} />
+                      <Route path="/recipes/:id" element={<RecipesPage />} />
+                      <Route path="/travel" element={<TravelPage />} />
                       <Route path="/shop" element={<ShopPage />} />
                       <Route path="/magazine" element={<MagazinePage />} />
                       <Route path="/myspace" element={<MySpacePage />} />

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { NavLink, Link, useNavigate, useLocation } from 'react-router-dom';
 import {
-  ShoppingBag, Film, Newspaper, Bookmark, BarChart3,
+  ShoppingBag, Film, Newspaper, Bookmark, BarChart3, UtensilsCrossed, Compass,
   Search, User, Heart, Menu, X, ChevronDown, MapPin
 } from 'lucide-react';
 import { useApp, Country } from '../context/AppContext';
@@ -35,6 +35,8 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const dockItems = [
     { to: '/shop', label: t('Store', '스토어'), icon: ShoppingBag },
     { to: '/reels', label: t('Reels', '릴스'), icon: Film },
+    { to: '/recipes', label: t('Recipes', '레시피'), icon: UtensilsCrossed },
+    { to: '/travel', label: t('Travel', '여행'), icon: Compass },
     { to: '/magazine', label: t('Magazine', '매거진'), icon: Newspaper },
     { to: '/myspace', label: t('Profile', '프로필'), icon: Bookmark },
     ...(isAdmin ? [{ to: '/creator', label: t('Admin', '관리자'), icon: BarChart3 }] : []),
