@@ -34,3 +34,22 @@ export function formatConvertedPrice(
   }
   return `${target.symbol}${converted.toFixed(target.decimals)}`;
 }
+
+export function formatKrwText(text: string, country: Country): string {
+  if (!text) return text;
+  const target = RATES_FROM_INR[country] || RATES_FROM_INR.IN;
+  const krwRateFromInr = RATES_FROM_INR.KR.rate;
+
+  const converted = text.replace(/₩\s*([\d,]+)/g, (_m, numStr) => {
+    const krw = parseFloat(String(numStr).replace(/,/g, ''));
+    if (Number.isNaN(krw)) return _m;
+    if (country === 'KR') return `₩${Math.round(krw).toLocaleString('en-US')}`;
+    const inr = krw / krwRateFromInr;
+    const val = inr * target.rate;
+    return target.decimals === 0
+      ? `${target.symbol}${Math.round(val).toLocaleString('en-US')}`
+      : `${target.symbol}${val.toFixed(target.decimals)}`;
+  });
+
+  return converted.replace(/\s*[–-]\s*/g, ' – ');
+}
