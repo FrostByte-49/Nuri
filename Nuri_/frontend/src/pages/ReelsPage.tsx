@@ -2,7 +2,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Volume2, VolumeX, Bookmark, UtensilsCrossed, ExternalLink, ShoppingBag,
-  Zap, Play, Pause, ChevronLeft, ChevronRight, Film
+  Zap, Play, Film
 } from 'lucide-react';
 import { apiGet, getGoUrl } from '../lib/api';
 import { useApp } from '../context/AppContext';
@@ -117,7 +117,7 @@ const ReelCard: React.FC<{
       {!ytId && (
         <button
           onClick={togglePlay}
-          aria-label={playing ? 'Pause' : 'Play'}
+          aria-label={playing ? 'Pause video' : 'Play video'}
           className="absolute inset-0 z-[1] flex items-center justify-center group"
         >
           {!playing && (
@@ -150,6 +150,8 @@ const ReelCard: React.FC<{
               href={reel.originalUrl}
               target="_blank"
               rel="noreferrer"
+              title={t('Open original post', '원본 게시물 열기')}
+              aria-label={t('Open original post', '원본 게시물 열기')}
               className="ml-1 p-2 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md transition"
             >
               <ExternalLink className="w-3.5 h-3.5" />
@@ -159,143 +161,152 @@ const ReelCard: React.FC<{
 
         <button
           onClick={onToggleMute}
+          title={muted ? t('Unmute', '음소거 해제') : t('Mute', '음소거')}
+          aria-label={muted ? 'Unmute audio' : 'Mute audio'}
           className="p-2.5 rounded-full bg-black/40 hover:bg-black/60 backdrop-blur-md border border-white/10 transition"
-          aria-label={muted ? 'Unmute' : 'Mute'}
         >
           {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
         </button>
       </div>
 
-      {/* ===== Bottom Info & Shop Tray ===== */}
-      <div className="relative z-10 px-4 sm:px-6 pb-4 sm:pb-6 space-y-4 text-white">
+      {/* ===== Bottom Info & Shop Tray (with Blurred Backdrop) ===== */}
+      <div className="relative z-10">
 
-        {/* Title & Actions */}
-        <div className="flex items-end justify-between gap-4">
-          <div className="space-y-1.5 max-w-md">
-            <h2 className="font-display text-2xl sm:text-3xl font-normal leading-tight drop-shadow-lg">
-              {t(reel.titleEn, reel.titleKo)}
-            </h2>
-            <p className="text-xs sm:text-sm text-white/85 line-clamp-2 leading-relaxed drop-shadow-md">
-              {t(reel.captionEn, reel.captionKo)}
-            </p>
-          </div>
+        {/* Frosted Gradient Scrim — Sits Behind Bottom Content */}
+        <div className="absolute inset-0 pointer-events-none bg-gradient-to-t from-black/75 via-black/45 to-transparent backdrop-blur-[2px]" />
 
-          <div className="flex flex-col gap-2.5 shrink-0">
+        <div className="relative px-4 sm:px-6 pb-4 sm:pb-6 pt-6 space-y-3 text-white">
+
+          {/* ===== Action Buttons (Above Title) ===== */}
+          <div className="flex items-center justify-end gap-2">
             <button
               onClick={() => toggleSaveReel(reel.id)}
-              className={`p-3 rounded-full backdrop-blur-md border transition ${
+              title={isSaved ? t('Remove from saved', '저장 취소') : t('Save reel', '릴스 저장')}
+              aria-label={isSaved ? t('Remove from saved', '저장 취소') : t('Save reel', '릴스 저장')}
+              className={`p-2.5 rounded-full backdrop-blur-md border transition-all hover:scale-110 active:scale-95 ${
                 isSaved
                   ? 'bg-[#c9a888] text-[#151412] border-[#c9a888]'
                   : 'bg-white/15 text-white hover:bg-white/25 border-white/20'
               }`}
-              title={t('Save reel', '릴스 저장')}
             >
               <Bookmark className="w-4 h-4" fill={isSaved ? 'currentColor' : 'none'} />
             </button>
-            {reel.dish?.recipes?.[0] && (
-              <Link
-                to={`/recipes/${reel.dish.recipes[0].id}`}
-                className="p-3 rounded-full bg-[#faf9f6] text-[#151412] hover:bg-[#e8e3d8] transition flex items-center justify-center border border-white/20"
-                title={t('View Recipe', '레시피 보기')}
-              >
-                <UtensilsCrossed className="w-4 h-4" />
-              </Link>
-            )}
+
+            <Link
+              to={`/recipes/${reel.id}`}
+              title={t('View recipe', '레시피 보기')}
+              aria-label={t('View recipe', '레시피 보기')}
+              className="p-2.5 rounded-full bg-[#faf9f6] text-[#151412] hover:bg-[#e8e3d8] transition-all hover:scale-110 active:scale-95 flex items-center justify-center border border-white/20 shadow-lg"
+            >
+              <UtensilsCrossed className="w-4 h-4" />
+            </Link>
           </div>
-        </div>
 
-        {/* Shop This Reel Tray */}
-        {reel.productTags.length > 0 && (
-          <div className="bg-[#faf9f6]/98 text-[#151412] rounded-2xl p-3 shadow-[0_24px_48px_-12px_rgba(0,0,0,0.6)] space-y-2.5 backdrop-blur-xl border border-white/20">
+          {/* ===== Title & Caption (Justified) ===== */}
+          <div className="space-y-1.5">
+            <h2 className="font-display text-lg sm:text-xl font-normal leading-snug drop-shadow-lg line-clamp-2 text-left">
+              {t(reel.titleEn, reel.titleKo)}
+            </h2>
+            <p className="text-[11px] sm:text-xs text-white/85 line-clamp-2 leading-relaxed drop-shadow-md text-justify">
+              {t(reel.captionEn, reel.captionKo)}
+            </p>
+          </div>
 
-            {/* Tray Header */}
-            <div className="flex items-center justify-between text-[10px] font-medium text-[#6f6a62] px-1">
-              <span className="flex items-center gap-1.5 font-mono-label uppercase tracking-[0.14em]">
-                <ShoppingBag className="w-3.5 h-3.5 text-[#8f5f4a]" />
-                {t('Shop this reel', '이 릴스 속 상품')}
-              </span>
-              {!ytId ? (
-                <span className="font-mono-label tabular-nums flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#8f5f4a] animate-pulse" />
-                  {String(Math.floor(currentTime / 60)).padStart(2, '0')}:
-                  {String(currentTime % 60).padStart(2, '0')}
+          {/* Shop This Reel Tray */}
+          {reel.productTags.length > 0 && (
+            <div className="bg-[#faf9f6]/98 text-[#151412] rounded-2xl p-3 shadow-[0_24px_48px_-12px_rgba(0,0,0,0.6)] space-y-2.5 backdrop-blur-xl border border-white/20">
+
+              {/* Tray Header */}
+              <div className="flex items-center justify-between text-[10px] font-medium text-[#6f6a62] px-1">
+                <span className="flex items-center gap-1.5 font-mono-label uppercase tracking-[0.14em]">
+                  <ShoppingBag className="w-3.5 h-3.5 text-[#8f5f4a]" />
+                  {t('Shop this reel', '이 릴스 속 상품')}
                 </span>
-              ) : (
-                <span className="font-mono-label uppercase tracking-wider">
-                  {reel.productTags.length} {t('items', '개')}
-                </span>
-              )}
-            </div>
-
-            {/* Active Product */}
-            {activeTag && (
-              <div className="flex items-center gap-3 bg-[#f0ede6] rounded-xl p-2.5 border border-[#151412]/8">
-                <img
-                  src={activeTag.product.imageUrl || 'https://placehold.co/80x80'}
-                  alt={t(activeTag.product.nameEn, activeTag.product.nameKo)}
-                  className="w-12 h-12 rounded-lg object-cover shrink-0 border border-[#151412]/10"
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {activeTag.labelEn && (
-                      <span className="text-[9px] font-bold text-[#8f5f4a] uppercase tracking-[0.14em]">
-                        {t(activeTag.labelEn, activeTag.labelKo || activeTag.labelEn)}
-                      </span>
-                    )}
-                    {activeTag.product.status === 'love_soo_pick' && (
-                      <span className="inline-flex items-center gap-0.5 text-[8px] bg-[#8f5f4a]/15 text-[#8f5f4a] px-1.5 py-0.5 rounded-full font-semibold uppercase tracking-wider">
-                        <Zap className="w-2 h-2" fill="currentColor" /> NURI Pick
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-sm font-semibold truncate mt-0.5 leading-tight">
-                    {t(activeTag.product.nameEn, activeTag.product.nameKo)}
-                  </p>
-                </div>
-                {(() => {
-                  const offer = getCountryOffer(activeTag.product.offers);
-                  if (!offer) return null;
-                  return (
-                    <a
-                      href={getGoUrl(offer.id, { src: 'reel', videoId: reel.id, country })}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="shrink-0 bg-[#151412] hover:bg-[#8f5f4a] text-white text-xs font-semibold px-3.5 py-2 rounded-full transition-colors inline-flex items-center gap-1"
-                    >
-                      {offer.priceDisplay || `$${activeTag.product.priceUsd}`}
-                      <ExternalLink className="w-2.5 h-2.5 opacity-70" />
-                    </a>
-                  );
-                })()}
+                {!ytId ? (
+                  <span className="font-mono-label tabular-nums flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#8f5f4a] animate-pulse" />
+                    {String(Math.floor(currentTime / 60)).padStart(2, '0')}:
+                    {String(currentTime % 60).padStart(2, '0')}
+                  </span>
+                ) : (
+                  <span className="font-mono-label uppercase tracking-wider">
+                    {reel.productTags.length} {t('items', '개')}
+                  </span>
+                )}
               </div>
-            )}
 
-            {/* Timestamp Pills */}
-            <div className="flex gap-1.5 overflow-x-auto no-scrollbar pt-0.5">
-              {reel.productTags.map((tag) => {
-                const isCurrent = activeTag?.id === tag.id;
-                return (
-                  <button
-                    key={tag.id}
-                    onClick={() => {
-                      if (videoRef.current) {
-                        videoRef.current.currentTime = tag.startSeconds;
-                      }
-                      setCurrentTime(tag.startSeconds);
-                    }}
-                    className={`text-[11px] px-2.5 py-1 rounded-full whitespace-nowrap transition-all font-medium ${
-                      isCurrent
-                        ? 'bg-[#8f5f4a] text-white shadow-sm'
-                        : 'bg-[#f0ede6] text-[#4b473f] hover:bg-[#e0dbd2]'
-                    }`}
-                  >
-                    {t(tag.product.nameEn, tag.product.nameKo).split('(')[0].trim()}
-                  </button>
-                );
-              })}
+              {/* Active Product */}
+              {activeTag && (
+                <div className="flex items-center gap-3 bg-[#f0ede6] rounded-xl p-2.5 border border-[#151412]/8">
+                  <img
+                    src={activeTag.product.imageUrl || 'https://placehold.co/80x80'}
+                    alt={t(activeTag.product.nameEn, activeTag.product.nameKo)}
+                    className="w-12 h-12 rounded-lg object-cover shrink-0 border border-[#151412]/10"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {activeTag.labelEn && (
+                        <span className="text-[9px] font-bold text-[#8f5f4a] uppercase tracking-[0.14em]">
+                          {t(activeTag.labelEn, activeTag.labelKo || activeTag.labelEn)}
+                        </span>
+                      )}
+                      {activeTag.product.status === 'love_soo_pick' && (
+                        <span className="inline-flex items-center gap-0.5 text-[8px] bg-[#8f5f4a]/15 text-[#8f5f4a] px-1.5 py-0.5 rounded-full font-semibold uppercase tracking-wider">
+                          <Zap className="w-2 h-2" fill="currentColor" /> NURI Pick
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-sm font-semibold truncate mt-0.5 leading-tight">
+                      {t(activeTag.product.nameEn, activeTag.product.nameKo)}
+                    </p>
+                  </div>
+                  {(() => {
+                    const offer = getCountryOffer(activeTag.product.offers);
+                    if (!offer) return null;
+                    return (
+                      <a
+                        href={getGoUrl(offer.id, { src: 'reel', videoId: reel.id, country })}
+                        target="_blank"
+                        rel="noreferrer"
+                        title={t('Buy on', '구매:') + ' ' + offer.retailer}
+                        className="shrink-0 bg-[#151412] hover:bg-[#8f5f4a] text-white text-xs font-semibold px-3.5 py-2 rounded-full transition-colors inline-flex items-center gap-1"
+                      >
+                        {offer.priceDisplay || `$${activeTag.product.priceUsd}`}
+                        <ExternalLink className="w-2.5 h-2.5 opacity-70" />
+                      </a>
+                    );
+                  })()}
+                </div>
+              )}
+
+              {/* Timestamp Pills */}
+              <div className="flex gap-1.5 overflow-x-auto no-scrollbar pt-0.5">
+                {reel.productTags.map((tag) => {
+                  const isCurrent = activeTag?.id === tag.id;
+                  return (
+                    <button
+                      key={tag.id}
+                      onClick={() => {
+                        if (videoRef.current) {
+                          videoRef.current.currentTime = tag.startSeconds;
+                        }
+                        setCurrentTime(tag.startSeconds);
+                      }}
+                      title={t('Jump to', '이동:') + ' ' + t(tag.product.nameEn, tag.product.nameKo)}
+                      className={`text-[11px] px-2.5 py-1 rounded-full whitespace-nowrap transition-all font-medium ${
+                        isCurrent
+                          ? 'bg-[#8f5f4a] text-white shadow-sm'
+                          : 'bg-[#f0ede6] text-[#4b473f] hover:bg-[#e0dbd2]'
+                      }`}
+                    >
+                      {t(tag.product.nameEn, tag.product.nameKo).split('(')[0].trim()}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );
@@ -320,7 +331,6 @@ export const ReelsPage: React.FC = () => {
 
   const categories = [
     { id: 'all', en: 'All', ko: '전체' },
-    { id: 'skincare', en: 'Skincare', ko: '스킨케어' },
     { id: 'street_food', en: 'Street Food', ko: '길거리 음식' },
     { id: 'comfort_food', en: 'Comfort Food', ko: '집밥' },
     { id: 'snacks', en: 'Snacks', ko: '간식' },
@@ -334,17 +344,17 @@ export const ReelsPage: React.FC = () => {
         <div className="w-full px-4 sm:px-6 lg:px-8 py-10">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
             <div className="space-y-3 max-w-3xl">
-              <span className="inline-flex items-center gap-1.5 font-mono-label text-[10px] uppercase tracking-[0.2em] text-[#8f5f4a]">
+              <span className="inline-flex items-center gap-1.5 font-mono-label text-[10px] uppercase tracking-[0.2em] text-[#8f5f4a] bg-[#8f5f4a]/8 px-3 py-1 rounded-full">
                 <Play className="w-3 h-3" fill="currentColor" /> NURI Reels
               </span>
               <h1 className="font-display text-5xl sm:text-6xl font-normal tracking-tight leading-[0.9] capitalize">
-                {t('Shorts that', '팔리는')}
-                <em className="text-[#6f6a62]">{t(' sell out...', ' 숏폼.')}</em>
+                {t('Watch it,', '보고,')}
+                <em className="text-[#6f6a62]">{t(' cart it, cook it...', ' 담고, 요리하고.')}</em>
               </h1>
-              <p className="text-sm text-[#6f6a62] leading-relaxed max-w-xl capitalize">
+              <p className="text-sm text-[#6f6a62] leading-relaxed max-w-4xl capitalize">
                 {t(
-                  'Vertical stories from Korean creators, shoppable, timestamped, and curated for the season.',
-                  '한국 크리에이터의 버티컬 스토리 — 쇼퍼블, 타임스탬프, 시즌 큐레이션.'
+                  "Watch LOVE SOO's Korean food Shorts, tap View Recipe for an AI-curated step-by-step guide tailored to your needs.",
+                  '러브수의 한식 숏폼을 감상하고, 레시피 보기를 눌러 원하는 조건에 맞춘 AI 큐레이션 단계별 가이드를 확인하세요.'
                 )}
               </p>
             </div>
