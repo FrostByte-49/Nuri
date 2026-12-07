@@ -210,3 +210,29 @@ model SavedReel {
   @@unique([userId, videoId])
   @@index([userId])
 }
+
+model GeneratedRecipe {
+  id                String   @id @default(cuid())
+  userId            String   @default("guest")
+  videoId           String
+  cacheKey          String   @unique
+  spiceLevel        String
+  dietary           String[]
+  servings          Int
+  videoTitle        String
+  titleEn           String
+  titleKo           String
+  summaryEn         String
+  summaryKo         String
+  prepTimeMin       Int      @default(15)
+  cookTimeMin       Int      @default(20)
+  difficulty        String   @default("Easy")
+  ingredients       Json
+  stepsEn           Json
+  stepsKo           Json
+  matchedProductIds String[]
+  createdAt         DateTime @default(now())
+
+  @@index([userId])
+  @@index([videoId])
+}
