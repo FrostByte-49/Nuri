@@ -17,6 +17,12 @@
     -webkit-font-smoothing: antialiased;
   }
 
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  a[href] {
+    cursor: pointer;
+  }
+
   .font-display {
     font-family: 'Instrument Serif', 'Noto Serif KR', Georgia, serif;
   }
