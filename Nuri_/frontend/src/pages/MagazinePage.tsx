@@ -59,7 +59,7 @@ export const MagazinePage: React.FC = () => {
       <section className="w-full bg-[#f0ede6] border-b border-[#151412]/10">
         <div className="w-full px-4 sm:px-6 lg:px-8 py-10">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-8">
-            <div className="space-y-4 max-w-3xl">
+            <div className="space-y-3 max-w-3xl">
               <div className="flex items-center gap-3 flex-wrap">
                 <span className="inline-flex items-center gap-1.5 font-mono-label text-[10px] uppercase tracking-[0.2em] text-[#8f5f4a] bg-[#8f5f4a]/8 px-3 py-1 rounded-full">
                   <Newspaper className="w-3 h-3" /> NURI Magazine
