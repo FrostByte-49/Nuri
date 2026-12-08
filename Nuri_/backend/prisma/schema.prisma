@@ -185,7 +185,9 @@ model MagazinePost {
   summaryKo   String
   contentEn   String
   contentKo   String
-  category    String   // "Kpop" | "Idols" | "Culture" | "Food_news"
+  category    String   // "Beauty" | "Fashion" | "Food" | "Travel" | "Culture" | "Kpop" | "Lifestyle"
+  publisher   String?
+  sourceUrl   String?  @unique
   imageUrl    String?
   publishedAt DateTime @default(now())
 }

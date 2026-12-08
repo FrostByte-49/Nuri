@@ -6,6 +6,7 @@ import rateLimit from 'express-rate-limit';
 import dotenv from 'dotenv';
 import { PrismaClient } from '@prisma/client';
 import { DESTINATIONS, SOUVENIRS, REGION_TRAVEL_TIMES, TAX_FREE_TIPS } from './data/travelData';
+import { syncDailyKoreaFeeds } from './services/magazineAggregator';
 
 dotenv.config();
 
@@ -637,71 +638,45 @@ app.post('/api/admin/tags', async (req, res) => {
   }
 });
 
-async function syncMagazineFeeds() {
-  const feeds = [
-    { url: 'https://www.soompi.com/feed', category: 'kpop' },
-    { url: 'https://www.koreaherald.com/rss/020000000000.xml', category: 'culture' },
-  ];
+// 9. NURI Daily Korea Magazine (RSS Aggregator Across Korean Feeds)
+const DAILY_SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
+let magazineSyncPromise: Promise<number> | null = null;
+let lastMagazineSyncAt = 0;
 
-  const decodeHtml = (s: string) =>
-    s
-      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-      .replace(/<[^>]+>/g, '')
-      .replace(/&amp;/g, '&')
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;/g, "'")
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .trim();
-
-  let added = 0;
-  for (const feed of feeds) {
-    try {
-      const r = await fetchWithTimeout(feed.url, { headers: { 'User-Agent': 'NURI-Bot/1.0' } });
-      if (!r.ok) continue;
-      const xml = await r.text();
-      const items = xml.match(/<item>[\s\S]*?<\/item>/g)?.slice(0, 10) || [];
-
-      for (const item of items) {
-        const titleRaw = item.match(/<title>([\s\S]*?)<\/title>/)?.[1] || '';
-        const descRaw = item.match(/<description>([\s\S]*?)<\/description>/)?.[1] || '';
-        const imgMatch =
-          item.match(/<media:content[^>]*url="([^"]+)"/)?.[1] ||
-          item.match(/<enclosure[^>]*url="([^"]+)"/)?.[1] ||
-          item.match(/<img[^>]*src="([^"]+)"/)?.[1] ||
-          'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=800&h=500&fit=crop';
-
-        const titleEn = decodeHtml(titleRaw);
-        const summaryEn = decodeHtml(descRaw).slice(0, 220) + (descRaw.length > 220 ? '...' : '');
-        if (!titleEn) continue;
-
-        const slug = `${titleEn.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60)}-${feed.category}`;
-        await prisma.magazinePost.upsert({
-          where: { slug },
-          update: { titleEn, summaryEn, imageUrl: imgMatch },
-          create: {
-            slug,
-            titleEn,
-            titleKo: titleEn,
-            summaryEn,
-            summaryKo: summaryEn,
-            contentEn: summaryEn,
-            contentKo: summaryEn,
-            category: feed.category,
-            imageUrl: imgMatch,
-          },
-        });
-        added++;
-      }
-    } catch (e) {
-      console.warn(`[Magazine RSS] Failed ${feed.url}:`, e);
-    }
+function triggerDailyKoreaSync() {
+  if (!magazineSyncPromise) {
+    magazineSyncPromise = syncDailyKoreaFeeds(prisma, getGeminiKeys())
+      .then((added) => {
+        lastMagazineSyncAt = Date.now();
+        invalidateCachePrefix('magazine:');
+        return added;
+      })
+      .finally(() => {
+        magazineSyncPromise = null;
+      });
   }
-  return added;
+  return magazineSyncPromise;
 }
 
-// 9. Magazine (K-Pop, Idols, Culture, Food News)
-let magazineSyncPromise: Promise<number> | null = null;
+async function ensureFreshDailyKoreaFeeds() {
+  if (lastMagazineSyncAt && Date.now() - lastMagazineSyncAt < DAILY_SYNC_INTERVAL_MS) {
+    return;
+  }
+  const [count, latest] = await Promise.all([
+    prisma.magazinePost.count(),
+    prisma.magazinePost.findFirst({
+      orderBy: { publishedAt: 'desc' },
+      select: { publishedAt: true },
+    }),
+  ]);
+  const isStale = !latest || Date.now() - latest.publishedAt.getTime() >= DAILY_SYNC_INTERVAL_MS;
+  if (count < 6 || isStale) {
+    await triggerDailyKoreaSync();
+  } else {
+    lastMagazineSyncAt = latest.publishedAt.getTime();
+  }
+}
+
 app.get('/api/magazine', async (req, res) => {
   try {
     const category = (req.query.category as string | undefined) || 'all';
@@ -712,20 +687,18 @@ app.get('/api/magazine', async (req, res) => {
       return res.json(cached);
     }
 
-    const count = await prisma.magazinePost.count();
-    if (count < 6) {
-      if (!magazineSyncPromise) {
-        magazineSyncPromise = syncMagazineFeeds().finally(() => {
-          magazineSyncPromise = null;
-        });
-      }
-      await magazineSyncPromise;
-    }
-    const posts = await prisma.magazinePost.findMany({
+    let posts = await prisma.magazinePost.findMany({
       where: category !== 'all' ? { category } : undefined,
       take: 50,
       orderBy: { publishedAt: 'desc' },
     });
+    if (category === 'all' && posts.length < 6) {
+      await triggerDailyKoreaSync();
+      posts = await prisma.magazinePost.findMany({
+        take: 50,
+        orderBy: { publishedAt: 'desc' },
+      });
+    }
     setCached(cacheKey, posts, 60_000);
     res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     res.json(posts);
@@ -735,9 +708,9 @@ app.get('/api/magazine', async (req, res) => {
   }
 });
 
-// 9b. Sync Live K-Culture / K-Pop Magazine Posts From Free Public RSS Feeds
+// 9b. Sync Live NURI Daily Korea RSS Feeds
 app.post('/api/admin/sync-magazine', async (_req, res) => {
-  const added = await syncMagazineFeeds();
+  const added = await triggerDailyKoreaSync();
   invalidateCachePrefix('magazine:');
   res.json({ synced: added });
 });
@@ -2141,11 +2114,18 @@ const server = app.listen(PORT, () => {
   console.log(`NURI backend running on http://localhost:${PORT}`);
   console.log(`[Gemini] Loaded ${getGeminiKeys().length} API key(s) from environment`);
   console.log(`[Wearo] Loaded ${getWearoKeys().length} API key(s) from environment`);
+  ensureFreshDailyKoreaFeeds().catch((err) => console.warn('[Daily Korea Boot Sync]', err));
 });
+
+// Check Every Hour & Refresh NURI Daily Korea RSS Feeds Every 24 Hours (Persists Across Restarts)
+const rssRefreshTimer = setInterval(() => {
+  ensureFreshDailyKoreaFeeds().catch((err) => console.warn('[Daily Korea Scheduler]', err));
+}, 60 * 60 * 1000);
 
 // Graceful Shutdown Handler For Zero-Downtime Restarts
 function shutdown(signal: string) {
   console.log(`[Server] Received ${signal}, closing gracefully...`);
+  clearInterval(rssRefreshTimer);
   server.close(async () => {
     await prisma.$disconnect();
     process.exit(0);
