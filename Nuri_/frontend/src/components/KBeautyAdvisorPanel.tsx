@@ -132,15 +132,25 @@ export const KBeautyAdvisorPanel: React.FC<{
       }
       const historyKey = `nuri_skin_history_${user?.id || 'guest'}`;
       const history = JSON.parse(localStorage.getItem(historyKey) || '[]');
-      history.unshift({
+      const newEntry = {
         id: Date.now().toString(),
         date: new Date().toISOString(),
         skinType,
         concerns,
         summary: data.summary,
         routineSteps: data.routineSteps,
-      });
+      };
+      history.unshift(newEntry);
       localStorage.setItem(historyKey, JSON.stringify(history.slice(0, 10)));
+      if (user?.id) {
+        apiPost('/api/saved/skin-reports', {
+          userId: user.id,
+          skinType,
+          concerns,
+          summary: data.summary,
+          routineSteps: Array.isArray(data.routineSteps) ? data.routineSteps : [],
+        }).catch(console.error);
+      }
     } catch (err) {
       console.error(err);
     } finally {
