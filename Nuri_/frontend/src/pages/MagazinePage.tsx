@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  Newspaper, Sparkles, ArrowRight, Clock, ChevronRight,
+  Newspaper, Zap, ArrowRight, Clock, ExternalLink,
   BookOpen, TrendingUp, Mail, Check
 } from 'lucide-react';
 import { apiGet } from '../lib/api';
@@ -17,14 +17,20 @@ interface MagazinePost {
   contentEn: string;
   contentKo: string;
   category: string;
+  publisher?: string | null;
+  sourceUrl?: string | null;
   imageUrl: string | null;
   publishedAt: string;
 }
 
 const CATEGORY_META: Record<string, { en: string; ko: string; color: string }> = {
-  kpop: { en: 'K-Pop & Idols', ko: 'K-팝 & 아이돌', color: '#8f5f4a' },
-  culture: { en: 'Places & Culture', ko: '핫플 & 문화', color: '#4b6b5b' },
-  food_news: { en: 'Food Trends', ko: '푸드 트렌드', color: '#a17b3f' },
+  beauty: { en: 'Beauty', ko: '뷰티', color: '#9c5a74' },
+  fashion: { en: 'Fashion', ko: '패션', color: '#5b527a' },
+  food: { en: 'Food', ko: '푸드', color: '#a17b3f' },
+  travel: { en: 'Travel', ko: '여행', color: '#3b6e8c' },
+  culture: { en: 'Culture', ko: '문화', color: '#4b6b5b' },
+  kpop: { en: 'K-Pop', ko: 'K-팝', color: '#8f5f4a' },
+  lifestyle: { en: 'Lifestyle', ko: '라이프스타일', color: '#6f6a62' },
   all: { en: 'All', ko: '전체', color: '#151412' },
 };
 
@@ -44,10 +50,14 @@ export const MagazinePage: React.FC = () => {
   }, [category]);
 
   const categories = [
-    { id: 'all', en: 'All Stories', ko: '전체 스토리' },
-    { id: 'kpop', en: 'K-Pop & Idols', ko: 'K-팝 & 아이돌' },
-    { id: 'culture', en: 'Places & Culture', ko: '핫플 & 문화' },
-    { id: 'food_news', en: 'Food Trends', ko: '푸드 트렌드' },
+    { id: 'all', en: 'All Stories', ko: '전체' },
+    { id: 'beauty', en: 'Beauty', ko: '뷰티' },
+    { id: 'fashion', en: 'Fashion', ko: '패션' },
+    { id: 'food', en: 'Food', ko: '푸드' },
+    { id: 'travel', en: 'Travel', ko: '여행' },
+    { id: 'culture', en: 'Culture', ko: '문화' },
+    { id: 'kpop', en: 'K-Pop', ko: 'K-팝' },
+    { id: 'lifestyle', en: 'Lifestyle', ko: '라이프스타일' },
   ];
 
   const [featured, ...rest] = posts;
@@ -59,23 +69,23 @@ export const MagazinePage: React.FC = () => {
       <section className="w-full bg-[#f0ede6] border-b border-[#151412]/10">
         <div className="w-full px-4 sm:px-6 lg:px-8 py-10">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-8">
-            <div className="space-y-3 max-w-3xl">
+            <div className="space-y-3 max-w-4xl">
               <div className="flex items-center gap-3 flex-wrap">
                 <span className="inline-flex items-center gap-1.5 font-mono-label text-[10px] uppercase tracking-[0.2em] text-[#8f5f4a] bg-[#8f5f4a]/8 px-3 py-1 rounded-full">
-                  <Newspaper className="w-3 h-3" /> NURI Magazine
+                  <Newspaper className="w-3 h-3" /> NURI Daily Korea
                 </span>
                 <span className="font-mono-label text-[10px] uppercase tracking-[0.16em] text-[#6f6a62]">
-                  Issue No. 07 · {new Date().toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
+                  {t('Updated Every 24 Hours', '24시간마다 자동 업데이트')} | {new Date().toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}
                 </span>
               </div>
-              <h1 className="font-display text-5xl sm:text-6xl font-normal tracking-tight leading-[0.88]">
-                {t('Culture, in print.', '컬처, 인쇄물처럼.')}
-                <em className="text-[#6f6a62]">{t(' Weekly.', ' 매주.')}</em>
+              <h1 className="font-display text-5xl sm:text-6xl font-normal tracking-tight leading-[0.88] capitalize">
+                {t('Your daily window', '매일 만나는')}
+                <em className="text-[#6f6a62]">{t(' into Korea...', ' 한국의 오늘.')}</em>
               </h1>
-              <p className="text-sm sm:text-base text-[#6f6a62] leading-relaxed max-w-3xl capitalize">
+              <p className="text-sm sm:text-base text-[#6f6a62] leading-relaxed max-w-4xl capitalize">
                 {t(
-                  'Essays & dispatches from Seoul: K-Pop comebacks, quiet cafés, & the culture shaping the season.',
-                  '서울에서 보내는 에세이와 르포: K-팝 컴백, 조용한 카페, 그리고 계절을 정의하는 문화.'
+                  'Live Korean culture, K-beauty, fashion, food, & travel dispatches from trusted Korean publishers with AI summaries & links.',
+                  '신뢰할 수 있는 한국 매체의 최신 한국 문화, K-뷰티, 패션, 음식, 여행 소식을 AI 요약 및 원문 링크와 함께 만나보세요.'
                 )}
               </p>
             </div>
@@ -103,7 +113,6 @@ export const MagazinePage: React.FC = () => {
           </span>
           {categories.map((c) => {
             const isActive = category === c.id;
-            const meta = CATEGORY_META[c.id];
             return (
               <button
                 key={c.id}
@@ -114,12 +123,6 @@ export const MagazinePage: React.FC = () => {
                     : 'bg-[#f0ede6] text-[#4b473f] border border-[#151412]/10 hover:border-[#151412]/40'
                 }`}
               >
-                {isActive && c.id !== 'all' && meta && (
-                  <span
-                    className="w-1.5 h-1.5 rounded-full"
-                    style={{ backgroundColor: meta.color }}
-                  />
-                )}
                 {t(c.en, c.ko)}
               </button>
             );
@@ -144,12 +147,12 @@ export const MagazinePage: React.FC = () => {
         ) : posts.length === 0 ? (
           <div className="bg-[#f0ede6] border border-dashed border-[#151412]/20 rounded-3xl py-24 px-6 text-center space-y-3">
             <BookOpen className="w-8 h-8 mx-auto text-[#8f5f4a]/50" />
-            <p className="text-sm text-[#6f6a62]">
+            <p className="text-sm text-[#6f6a62] capitalize">
               {t('No stories in this section yet.', '이 섹션에 아직 스토리가 없습니다.')}
             </p>
             <button
               onClick={() => setCategory('all')}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#8f5f4a] hover:underline"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#8f5f4a] hover:underline capitalize"
             >
               {t('View all stories', '전체 스토리 보기')} <ArrowRight className="w-3 h-3" />
             </button>
@@ -159,26 +162,40 @@ export const MagazinePage: React.FC = () => {
 
             {/* ===== Featured Story ===== */}
             {featured && (
-              <article className="group grid lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-                <Link
-                  to={`/magazine/${featured.slug}`}
+              <article className="group grid lg:grid-cols-12 gap-8 lg:gap-12 items-center pb-14 border-b border-[#151412]/10">
+                <a
+                  href={featured.sourceUrl || '#'}
+                  target={featured.sourceUrl ? '_blank' : undefined}
+                  rel="noreferrer"
                   className="lg:col-span-7 aspect-[16/10] rounded-3xl overflow-hidden bg-[#f0ede6] border border-[#151412]/10 relative"
                 >
-                  <img
-                    src={featured.imageUrl || 'https://placehold.co/1200x750'}
-                    alt={t(featured.titleEn, featured.titleKo)}
-                    className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-700"
-                  />
+                  {featured.imageUrl ? (
+                    <img
+                      src={featured.imageUrl}
+                      alt={t(featured.titleEn, featured.titleKo)}
+                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-700"
+                    />
+                  ) : (
+                    <div className="w-full h-full p-8 sm:p-12 flex flex-col justify-between bg-gradient-to-br from-[#f0ede6] to-[#e0dbd2]">
+                      <span className="font-mono-label text-[10px] uppercase tracking-[0.2em] text-[#8f5f4a]">
+                        {featured.publisher || 'NURI Daily Korea'}
+                      </span>
+                      <p className="font-display text-3xl sm:text-4xl text-[#151412] leading-tight line-clamp-3">
+                        {t(featured.titleEn, featured.titleKo)}
+                      </p>
+                      <span className="text-xs text-[#6f6a62]">{t('Source-attributed dispatch', '원문 출처 표기 기사')}</span>
+                    </div>
+                  )}
                   <div className="absolute top-4 left-4 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/95 backdrop-blur-md border border-[#151412]/10 font-mono-label text-[10px] uppercase tracking-[0.14em] font-semibold">
-                    <Sparkles className="w-3 h-3 text-[#8f5f4a]" />
-                    {t('Featured Story', '특집 스토리')}
+                    <Zap className="w-3 h-3 text-[#8f5f4a]" />
+                    {t('Featured Dispatch', '주요 소식')}
                   </div>
-                </Link>
+                </a>
 
                 <div className="lg:col-span-5 space-y-5">
-                  <div className="flex items-center gap-3 font-mono-label text-[10px] uppercase tracking-[0.16em]">
+                  <div className="flex flex-wrap items-center gap-3 font-mono-label text-[10px] uppercase tracking-[0.16em]">
                     <span
-                      className="inline-flex items-center gap-1.5 font-semibold px-2 py-1 rounded-full"
+                      className="inline-flex items-center gap-1.5 font-semibold px-2.5 py-1 rounded-full"
                       style={{
                         color: CATEGORY_META[featured.category]?.color || '#8f5f4a',
                         backgroundColor: `${CATEGORY_META[featured.category]?.color || '#8f5f4a'}15`,
@@ -186,6 +203,9 @@ export const MagazinePage: React.FC = () => {
                     >
                       {CATEGORY_META[featured.category]?.en || featured.category}
                     </span>
+                    {featured.publisher && (
+                      <span className="text-[#151412] font-semibold">{featured.publisher}</span>
+                    )}
                     <span className="text-[#6f6a62] flex items-center gap-1">
                       <Clock className="w-3 h-3" />
                       {new Date(featured.publishedAt).toLocaleDateString(undefined, {
@@ -203,19 +223,17 @@ export const MagazinePage: React.FC = () => {
                     {t(featured.summaryEn, featured.summaryKo)}
                   </p>
 
-                  <p className="text-sm text-[#4b473f] leading-relaxed line-clamp-3 border-l-2 border-[#8f5f4a]/40 pl-4">
-                    {t(featured.contentEn, featured.contentKo)}
-                  </p>
-
-                  <Link
-                    to={`/magazine/${featured.slug}`}
-                    className="group/btn inline-flex items-center gap-2 text-sm font-semibold text-[#151412] bg-[#151412]/0 hover:bg-[#151412]/5 px-0 hover:px-4 py-2 -mx-0 hover:-mx-4 rounded-full transition-all"
+                  <a
+                    href={featured.sourceUrl || '#'}
+                    target={featured.sourceUrl ? '_blank' : undefined}
+                    rel="noreferrer"
+                    className="group/btn inline-flex items-center gap-2 text-sm font-semibold text-[#151412] hover:text-[#8f5f4a] transition-all"
                   >
-                    <span className="border-b-2 border-[#151412] pb-0.5">
-                      {t('Read the story', '스토리 읽기')}
+                    <span className="border-b-2 border-[#151412] group-hover/btn:border-[#8f5f4a] pb-0.5">
+                      {t('Read Original Article', '원문 기사 읽기')}
                     </span>
-                    <ArrowRight className="w-4 h-4 group-hover/btn:translate-x-1 transition-transform" />
-                  </Link>
+                    <ExternalLink className="w-4 h-4" />
+                  </a>
                 </div>
               </article>
             )}
@@ -241,53 +259,70 @@ export const MagazinePage: React.FC = () => {
                         key={post.id}
                         className="group bg-[#faf9f6] border border-[#151412]/10 rounded-2xl overflow-hidden flex flex-col hover:border-[#151412]/30 hover:shadow-[0_20px_40px_-20px_rgba(21,20,18,0.2)] hover:-translate-y-0.5 transition-all duration-300"
                       >
-                        <Link
-                          to={`/magazine/${post.slug}`}
-                          className="aspect-[16/10] bg-[#f0ede6] overflow-hidden block relative"
-                        >
-                          <img
-                            src={post.imageUrl || 'https://placehold.co/800x500'}
-                            alt={t(post.titleEn, post.titleKo)}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                          />
-                          <span
-                            className="absolute top-3 left-3 inline-flex items-center gap-1 px-2 py-1 rounded-full font-mono-label text-[9px] uppercase tracking-wider font-semibold backdrop-blur-md bg-white/90 border border-white/50"
-                            style={{ color: meta?.color || '#8f5f4a' }}
+                        {post.imageUrl && (
+                          <a
+                            href={post.sourceUrl || '#'}
+                            target={post.sourceUrl ? '_blank' : undefined}
+                            rel="noreferrer"
+                            className="aspect-[16/10] bg-[#f0ede6] overflow-hidden block relative"
                           >
-                            <span
-                              className="w-1.5 h-1.5 rounded-full"
-                              style={{ backgroundColor: meta?.color || '#8f5f4a' }}
+                            <img
+                              src={post.imageUrl}
+                              alt={t(post.titleEn, post.titleKo)}
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                             />
-                            {meta?.en || post.category}
-                          </span>
-                        </Link>
+                          </a>
+                        )}
 
                         <div className="p-5 space-y-3 flex-1 flex flex-col">
-                          <div className="flex items-center gap-2 font-mono-label text-[10px] uppercase tracking-[0.14em] text-[#6f6a62]">
-                            <Clock className="w-3 h-3" />
-                            {new Date(post.publishedAt).toLocaleDateString(undefined, {
-                              month: 'short',
-                              day: 'numeric',
-                            })}
+                          <div className="flex flex-wrap items-center justify-between gap-2 font-mono-label text-[10px] uppercase tracking-[0.14em]">
+                            <span
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-semibold"
+                              style={{
+                                color: meta?.color || '#8f5f4a',
+                                backgroundColor: `${meta?.color || '#8f5f4a'}15`,
+                              }}
+                            >
+                              {meta?.en || post.category}
+                            </span>
+                            <span className="text-[#6f6a62] flex items-center gap-1">
+                              <Clock className="w-3 h-3" />
+                              {new Date(post.publishedAt).toLocaleDateString(undefined, {
+                                month: 'short',
+                                day: 'numeric',
+                              })}
+                            </span>
                           </div>
 
+                          {post.publisher && (
+                            <p className="font-mono-label text-[10px] uppercase tracking-wider text-[#8f5f4a]">
+                              {post.publisher}
+                            </p>
+                          )}
+
                           <h3 className="font-display text-xl font-normal leading-snug group-hover:text-[#8f5f4a] transition-colors">
-                            <Link to={`/magazine/${post.slug}`}>
+                            <a
+                              href={post.sourceUrl || '#'}
+                              target={post.sourceUrl ? '_blank' : undefined}
+                              rel="noreferrer"
+                            >
                               {t(post.titleEn, post.titleKo)}
-                            </Link>
+                            </a>
                           </h3>
 
                           <p className="text-xs text-[#6f6a62] leading-relaxed line-clamp-3 flex-1">
                             {t(post.summaryEn, post.summaryKo)}
                           </p>
 
-                          <Link
-                            to={`/magazine/${post.slug}`}
-                            className="inline-flex items-center gap-1 text-xs font-medium pt-3 border-t border-[#151412]/8 text-[#8f5f4a] group-hover:gap-2 transition-all"
+                          <a
+                            href={post.sourceUrl || '#'}
+                            target={post.sourceUrl ? '_blank' : undefined}
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 text-xs font-medium pt-3 border-t border-[#151412]/8 text-[#8f5f4a] hover:text-[#151412] transition-all"
                           >
-                            {t('Read', '읽기')}
-                            <ChevronRight className="w-3 h-3" />
-                          </Link>
+                            {t('Read Original Article', '원문 기사 읽기')}
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
                         </div>
                       </article>
                     );
