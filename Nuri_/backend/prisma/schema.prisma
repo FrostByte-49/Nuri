@@ -3,8 +3,9 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 model Creator {
@@ -255,4 +256,16 @@ model TravelPlan {
   createdAt          DateTime @default(now())
 
   @@index([userId, isSaved])
+}
+
+model SkinReport {
+  id           String   @id @default(cuid())
+  userId       String
+  skinType     String
+  concerns     String[]
+  summary      String
+  routineSteps Json
+  createdAt    DateTime @default(now())
+
+  @@index([userId])
 }
