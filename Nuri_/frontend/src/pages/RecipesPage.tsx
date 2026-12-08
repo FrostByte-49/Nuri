@@ -211,10 +211,37 @@ export const RecipesPage: React.FC = () => {
     }
     setModalOpen(true);
     setLoadingDetail(true);
+
+    const existingLocal = savedList.find((x) => x.videoId === routeVideoId);
+    if (existingLocal) {
+      setSpiceLevel(existingLocal.spiceLevel || 'Medium');
+      setDietary(existingLocal.dietary || []);
+      setServings(existingLocal.servings || 2);
+      setActiveRecipe(existingLocal);
+      apiGet<ReelDetail>(`/api/reels/${routeVideoId}`)
+        .then(setActiveReel)
+        .catch(console.error)
+        .finally(() => setLoadingDetail(false));
+      return;
+    }
+
     setActiveRecipe(null);
-    apiGet<ReelDetail>(`/api/reels/${routeVideoId}`)
-      .then((r) => {
+    const qs = user?.id ? `?userId=${encodeURIComponent(user.id)}` : '';
+    Promise.all([
+      apiGet<ReelDetail>(`/api/reels/${routeVideoId}`),
+      apiGet<GeneratedRecipe[]>(`/api/recipes/saved${qs}`, true).catch(() => [] as GeneratedRecipe[]),
+    ])
+      .then(([r, dbSaved]) => {
         setActiveReel(r);
+        const existingDb = Array.isArray(dbSaved) ? dbSaved.find((x) => x.videoId === routeVideoId) : undefined;
+        if (existingDb) {
+          setSpiceLevel(existingDb.spiceLevel || 'Medium');
+          setDietary(existingDb.dietary || []);
+          setServings(existingDb.servings || 2);
+          setActiveRecipe(existingDb);
+          persistLocalRecipe(existingDb);
+          return;
+        }
         return generateRecipe(r);
       })
       .catch(console.error)
