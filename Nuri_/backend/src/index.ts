@@ -804,7 +804,7 @@ app.post('/api/admin/products', async (req, res) => {
       if (keys.length > 0) {
         try {
           const trRes = await fetchWithTimeout(
-            `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${keys[0]}`,
+            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${keys[0]}`,
             {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -887,20 +887,111 @@ app.post('/api/admin/products', async (req, res) => {
 // Helper: rotate through all GEMINI* env vars (GEMINI_API_KEYS, GEMINI_API_KEY, GEMINI_API_KEY_1..N)
 let geminiKeyIdx = 0;
 function getGeminiKeys(): string[] {
+  const clean = (s: string) => s.trim().replace(/^["']+|["']+$/g, '');
   const multi = (process.env.GEMINI_API_KEYS || '')
     .split(',')
-    .map((k) => k.trim())
-    .filter(Boolean);
-  for (const [k, v] of Object.entries(process.env)) {
-    if (k.toUpperCase().startsWith('GEMINI') && k !== 'GEMINI_API_KEYS' && v?.trim()) {
-      const val = v.trim();
-      if (!multi.includes(val)) multi.push(val);
+    .map(clean)
+    .filter((k) => k.length > 10);
+  for (const [k, v] of Object.entries(process.env).sort(([a], [b]) => a.localeCompare(b))) {
+    if (k.toUpperCase().startsWith('GEMINI') && k !== 'GEMINI_API_KEYS' && v) {
+      const val = clean(v);
+      if (val.length > 10 && !multi.includes(val)) multi.push(val);
     }
   }
   if (multi.length <= 1) return multi;
   const rotated = [...multi.slice(geminiKeyIdx % multi.length), ...multi.slice(0, geminiKeyIdx % multi.length)];
   geminiKeyIdx = (geminiKeyIdx + 1) % multi.length;
   return rotated;
+}
+
+const GEMINI_TEXT_MODELS = [
+  'gemini-3.1-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+];
+
+function buildSkinAdvisorFallback(skinType: string, concerns: string[], skincareProducts: any[]) {
+  const skinGuides: Record<string, { cleanser: string; moisturizer: string; summaryNote: string }> = {
+    Oily: {
+      cleanser: 'Start with a gentle low-pH gel or mild salicylic cleanser to balance excess sebum without stripping.',
+      moisturizer: 'Lock in hydration with an oil-free, water-gel cream and a weightless matte-finish SPF 50+.',
+      summaryNote: 'balances sebum while keeping hydration light and breathable',
+    },
+    Dry: {
+      cleanser: 'Use a non-foaming milk or hydrating oil-to-foam cleanser so your moisture barrier stays intact.',
+      moisturizer: 'Seal in layers with a ceramide-rich barrier cream and a nourishing, dewy SPF 50+.',
+      summaryNote: 'deeply replenishes lipids and locks in lasting moisture',
+    },
+    Combination: {
+      cleanser: 'Cleanse gently with a pH-balanced amino-acid gel cleanser to calm both dry cheeks and an oily T-zone.',
+      moisturizer: 'Apply a lightweight lotion across the T-zone, layer extra cream on dry areas, and finish with daily SPF 50+.',
+      summaryNote: 'harmonizes T-zone oil control with cheek hydration',
+    },
+    Sensitive: {
+      cleanser: 'Use a fragrance-free, minimal-ingredient pH 5.5 cleanser with lukewarm water only.',
+      moisturizer: 'Soothe and protect with a panthenol-ceramide barrier cream and a gentle mineral/hybrid SPF 50+.',
+      summaryNote: 'prioritizes barrier repair with zero harsh irritants',
+    },
+    Normal: {
+      cleanser: 'Maintain skin clarity with a gentle morning rinse and a balanced evening low-pH cleanser.',
+      moisturizer: 'Keep skin resilient with a daily hydrating lotion and broad-spectrum SPF 50+.',
+      summaryNote: 'maintains healthy glass-skin balance and glow',
+    },
+  };
+
+  const concernGuides: Record<string, { step: string; keywords: string[] }> = {
+    'Acne & Blemishes': {
+      step: 'Target breakouts with a gentle BHA/Centella Asiatica calming toner or spot serum 2–3 nights a week.',
+      keywords: ['acne', 'bha', 'tea tree', 'centella', 'cica', 'salicylic', 'clarifying', 'blemish'],
+    },
+    Dullness: {
+      step: 'Boost radiance with a rice-extract or niacinamide brightening essence on damp skin.',
+      keywords: ['glow', 'bright', 'rice', 'niacinamide', 'vitamin', 'radiance', 'glass'],
+    },
+    'Dark Spots': {
+      step: 'Fade hyperpigmentation evenly using alpha-arbutin, niacinamide, or fermented rice tone-up serum.',
+      keywords: ['spot', 'niacinamide', 'vitamin c', 'arbutin', 'dark', 'tone', 'bright'],
+    },
+    Redness: {
+      step: 'Calm visible redness with heartleaf (houttuynia), mugwort, or madecassoside soothing ampoule.',
+      keywords: ['calm', 'sooth', 'centella', 'mugwort', 'heartleaf', 'redness', 'cica', 'relief'],
+    },
+    Dryness: {
+      step: 'Layer 2 thin coats of snail mucin or hyaluronic acid essence on damp skin to prevent transepidermal water loss.',
+      keywords: ['hydrat', 'snail', 'mucin', 'hyaluronic', 'moisture', 'dry', 'cream', 'essence'],
+    },
+    'Fine Lines': {
+      step: 'Support elasticity at night with ginseng, peptide, or gentle bakuchiol/retinal firming serum.',
+      keywords: ['peptide', 'ginseng', 'retinol', 'collagen', 'firm', 'aging', 'line', 'snail'],
+    },
+  };
+
+  const guide = skinGuides[skinType] || skinGuides.Combination;
+  const activeConcerns = concerns.length ? concerns : ['Dullness'];
+  const concernSteps = activeConcerns
+    .map((c) => concernGuides[c]?.step)
+    .filter(Boolean);
+
+  const kwPool = activeConcerns.flatMap((c) => concernGuides[c]?.keywords || []);
+  const scored = [...skincareProducts]
+    .map((p) => {
+      const hay = `${p.nameEn} ${p.descriptionEn}`.toLowerCase();
+      const score = kwPool.reduce((acc, kw) => (hay.includes(kw) ? acc + 1 : acc), 0);
+      return { p, score };
+    })
+    .sort((a, b) => b.score - a.score)
+    .map((x) => x.p);
+
+  return {
+    summary: `For ${skinType.toLowerCase()} skin${concerns.length ? ` with ${concerns.join(', ').toLowerCase()}` : ''}, this K-beauty routine ${guide.summaryNote}. Consistent gentle layering and daily UV protection will deliver the best results.`,
+    routineSteps: [
+      `Step 1 (Cleanse): ${guide.cleanser}`,
+      ...concernSteps.map((s, i) => `Step ${i + 2} (Treat): ${s}`),
+      `Step ${concernSteps.length + 2} (Seal & Protect): ${guide.moisturizer}`,
+    ],
+    recommendations: (scored.length ? scored : skincareProducts).slice(0, 3),
+  };
 }
 
 // 12. K-Beauty AI Skin Advisor (Gemini Vision)
@@ -959,9 +1050,8 @@ Only include product IDs from the provided catalog. If the catalog is empty, ret
         });
       }
 
-      const candidateModels = ['gemini-3.1-flash-lite', 'gemini-3-flash'];
       for (const apiKey of keys) {
-        for (const model of candidateModels) {
+        for (const model of GEMINI_TEXT_MODELS) {
           try {
             const geminiRes = await fetchWithTimeout(
               `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
@@ -1010,17 +1100,12 @@ Only include product IDs from the provided catalog. If the catalog is empty, ret
       }
     }
 
-    // Graceful fallback if API key is missing or quota is reached
+    // Tailored Fallback For Every Skin Type & Concern Combination
+    const fallback = buildSkinAdvisorFallback(skinType, concerns, skincareProducts);
     return res.json({
       model: modelUsed,
       errorReason: lastError || undefined,
-      summary: `For ${skinType.toLowerCase()} skin${concerns.length ? ` focusing on ${concerns.join(', ').toLowerCase()}` : ''}, a gentle K-beauty barrier-first routine works best: low-pH cleansing, hydrating essence, and daily SPF.`,
-      routineSteps: [
-        'Cleanse gently without stripping natural oils.',
-        'Layer a hydrating Korean essence or soothing serum.',
-        'Seal with lightweight moisturizer and broad-spectrum sunscreen.',
-      ],
-      recommendations: skincareProducts.slice(0, 3),
+      ...fallback,
     });
   } catch (err) {
     console.error('POST /api/kbeauty/analyze error:', err);
@@ -1043,37 +1128,37 @@ app.post('/api/kbeauty/chat', async (req, res) => {
     if (cachedAi) return res.json(cachedAi);
 
     const keys = getGeminiKeys();
-    const apiKey = keys[0];
-    if (apiKey) {
+    if (keys.length > 0) {
       const context = `You are NURI's K-Beauty routine assistant. User skin type: ${skinType}. Concerns: ${concerns.join(', ') || 'general care'}.
 Recent conversation: ${JSON.stringify(history.slice(-4))}
 User question: ${message}
 Reply concisely in 2-4 sentences explaining when and how to use K-beauty products safely.`;
 
-      const candidateModels = ['gemini-3.1-flash-lite', 'gemini-3-flash'];
-      for (const model of candidateModels) {
-        try {
-          const geminiRes = await fetchWithTimeout(
-            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                contents: [{ parts: [{ text: context }] }],
-                generationConfig: { temperature: 0.5, maxOutputTokens: 250 },
-              }),
+      for (const apiKey of keys) {
+        for (const model of GEMINI_TEXT_MODELS) {
+          try {
+            const geminiRes = await fetchWithTimeout(
+              `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  contents: [{ parts: [{ text: context }] }],
+                  generationConfig: { temperature: 0.5, maxOutputTokens: 250 },
+                }),
+              }
+            );
+            if (!geminiRes.ok) continue;
+            const json = (await geminiRes.json()) as any;
+            const reply = json?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+            if (reply) {
+              const payload = { reply, model };
+              setAiCached(aiKey, payload);
+              return res.json(payload);
             }
-          );
-          if (!geminiRes.ok) continue;
-          const json = (await geminiRes.json()) as any;
-          const reply = json?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-          if (reply) {
-            const payload = { reply, model };
-            setAiCached(aiKey, payload);
-            return res.json(payload);
+          } catch {
+            // Try Next Model / Key
           }
-        } catch {
-          // try next model
         }
       }
     }
@@ -1206,7 +1291,7 @@ app.post('/api/kfashion/tryon', async (req, res) => {
     for (const key of keys) {
       try {
         const styleRes = await fetchWithTimeout(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${key}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${key}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -1233,7 +1318,7 @@ app.post('/api/kfashion/tryon', async (req, res) => {
             return res.json({
               fallback: true,
               imageDataUrl: null,
-              model: 'gemini-3.1-flash-lite',
+              model: 'gemini-2.5-flash',
               stylingNote,
             });
           }
@@ -1301,7 +1386,7 @@ app.post('/api/kfashion/tryon', async (req, res) => {
     for (const key of keys) {
       try {
         const styleRes = await fetchWithTimeout(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${key}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${key}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -1328,7 +1413,7 @@ app.post('/api/kfashion/tryon', async (req, res) => {
             return res.json({
               fallback: true,
               imageDataUrl: null,
-              model: 'gemini-3.1-flash-lite',
+              model: 'gemini-2.5-flash',
               stylingNote,
             });
           }
@@ -1345,20 +1430,22 @@ app.post('/api/kfashion/tryon', async (req, res) => {
   }
 });
 
-// 15. User Saved Products & Reels (Persisted In PostgreSQL)
+// 15. User Saved Products, Reels & Skin Reports (Persisted In PostgreSQL)
 app.get('/api/saved/:userId', async (req, res) => {
   try {
     const userId = String(req.params.userId || '').trim();
     if (!userId || userId === 'guest') {
-      return res.json({ productIds: [], reelIds: [] });
+      return res.json({ productIds: [], reelIds: [], skinReports: [] });
     }
-    const [products, reels] = await Promise.all([
+    const [products, reels, skinReports] = await Promise.all([
       prisma.savedProduct.findMany({ where: { userId }, select: { productId: true }, orderBy: { createdAt: 'desc' } }),
       prisma.savedReel.findMany({ where: { userId }, select: { videoId: true }, orderBy: { createdAt: 'desc' } }),
+      prisma.skinReport.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 20 }),
     ]);
     res.json({
       productIds: products.map((p) => p.productId),
       reelIds: reels.map((r) => r.videoId),
+      skinReports,
     });
   } catch (err) {
     console.error('GET /api/saved/:userId error:', err);
@@ -1405,6 +1492,44 @@ app.post('/api/saved/reels/toggle', async (req, res) => {
   } catch (err) {
     console.error('POST /api/saved/reels/toggle error:', err);
     res.status(500).json({ error: 'Failed to toggle saved reel' });
+  }
+});
+
+app.post('/api/saved/skin-reports', async (req, res) => {
+  try {
+    const { userId, skinType, concerns = [], summary, routineSteps = [] } = req.body as {
+      userId?: string;
+      skinType?: string;
+      concerns?: string[];
+      summary?: string;
+      routineSteps?: string[];
+    };
+    if (!userId || userId === 'guest' || !skinType || !summary) {
+      return res.status(400).json({ error: 'userId, skinType, and summary are required' });
+    }
+    const report = await prisma.skinReport.create({
+      data: {
+        userId,
+        skinType,
+        concerns,
+        summary,
+        routineSteps,
+      },
+    });
+    res.status(201).json(report);
+  } catch (err) {
+    console.error('POST /api/saved/skin-reports error:', err);
+    res.status(500).json({ error: 'Failed to save skin report' });
+  }
+});
+
+app.delete('/api/saved/skin-reports/:id', async (req, res) => {
+  try {
+    await prisma.skinReport.delete({ where: { id: req.params.id } });
+    res.json({ deleted: true });
+  } catch (err) {
+    console.error('DELETE /api/saved/skin-reports/:id error:', err);
+    res.status(500).json({ error: 'Failed to delete skin report' });
   }
 });
 
@@ -1523,20 +1648,21 @@ Respond ONLY with valid JSON (no markdown fences) in this exact shape:
 }`;
 
       for (const key of keys) {
-        try {
-          const geminiRes = await fetchWithTimeout(
-            `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${key}`,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                contents: [{ parts: [{ text: prompt }] }],
-                generationConfig: { temperature: 0.35, maxOutputTokens: 1600 },
-              }),
-            },
-            22000
-          );
-          if (!geminiRes.ok) continue;
+        for (const model of GEMINI_TEXT_MODELS) {
+          try {
+            const geminiRes = await fetchWithTimeout(
+              `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  contents: [{ parts: [{ text: prompt }] }],
+                  generationConfig: { temperature: 0.35, maxOutputTokens: 1600 },
+                }),
+              },
+              22000
+            );
+            if (!geminiRes.ok) continue;
           const json = (await geminiRes.json()) as any;
           const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
           const jsonMatch = rawText.match(/\{[\s\S]*\}/);
@@ -1588,14 +1714,15 @@ Respond ONLY with valid JSON (no markdown fences) in this exact shape:
 
           const payload = {
             id: savedId,
-            model: 'gemini-3.1-flash-lite',
+            model,
             ...recipeData,
             matchedProducts: matchedProducts.length ? matchedProducts : storeProducts.slice(0, 4),
           };
           setAiCached(aiKey, payload);
           return res.json(payload);
-        } catch {
-          // Try Next Key
+          } catch {
+            // Try Next Model / Key
+          }
         }
       }
     }
@@ -1817,20 +1944,21 @@ Respond ONLY with valid JSON (no markdown fences):
 }`;
 
       for (const key of keys) {
-        try {
-          const geminiRes = await fetchWithTimeout(
-            `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${key}`,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                contents: [{ parts: [{ text: prompt }] }],
-                generationConfig: { temperature: 0.35, maxOutputTokens: 2000 },
-              }),
-            },
-            24000
-          );
-          if (!geminiRes.ok) continue;
+        for (const model of GEMINI_TEXT_MODELS) {
+          try {
+            const geminiRes = await fetchWithTimeout(
+              `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  contents: [{ parts: [{ text: prompt }] }],
+                  generationConfig: { temperature: 0.35, maxOutputTokens: 2000 },
+                }),
+              },
+              24000
+            );
+            if (!geminiRes.ok) continue;
           const json = (await geminiRes.json()) as any;
           const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
           const jsonMatch = rawText.match(/\{[\s\S]*\}/);
@@ -1845,7 +1973,7 @@ Respond ONLY with valid JSON (no markdown fences):
               parsed.titleKo || `${safeDays}일 맞춤형 한국 여행 코스`,
               parsed.summaryEn || 'Clustered by region for realistic pacing and local souvenir stops.',
               parsed.summaryKo || '이동 동선을 최소화해 권역별로 구성한 맞춤 일정입니다.',
-              'gemini-3.1-flash-lite'
+              model
             ),
             cacheKey: aiKey,
           };
@@ -1882,8 +2010,9 @@ Respond ONLY with valid JSON (no markdown fences):
 
           setAiCached(aiKey, payload);
           return res.json(payload);
-        } catch {
-          // Try Next Key
+          } catch {
+            // Try Next Model / Key
+          }
         }
       }
     }
