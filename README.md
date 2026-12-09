@@ -1,4 +1,4 @@
-# 🌸 Nuri: Curated Korean Beauty, Fashion & Culture Storefront
+# Nuri: Korean Beauty, Fashion & Culture Storefront
 
 <div align="center">
 
