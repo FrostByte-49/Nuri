@@ -58,13 +58,13 @@ Technically, Nuri is built as a full-stack TypeScript ecosystem leveraging React
 
 | **Landing & 3D Interactive Rail** | **AI K-Beauty Skincare Advisor** |
 | :---: | :---: |
-| ![Landing Page Preview](https://placehold.co/600x400?text=Landing+Page+%26+3D+Rail) | ![AI Advisor Preview](https://placehold.co/600x400?text=K-Beauty+AI+Advisor) |
+| ![Landing Page Preview](https://res.cloudinary.com/dhn92qb61/image/upload/v1796836260/Screenshot_2026-12-06_112421_hxabrx.png) | ![AI Advisor Preview](https://res.cloudinary.com/dhn92qb61/image/upload/v1796836260/Screenshot_2026-12-06_112551_cznmfn.png) |
 
 <br>
 
-| **Shoppable Video Reels Feed** | **MySpace Personal Dashboard** |
+| **Video Reels Feed** | **Magazine Page** |
 | :---: | :---: |
-| ![Video Reels Preview](https://placehold.co/600x400?text=Shoppable+Reels+Feed) | ![MySpace Preview](https://placehold.co/600x400?text=MySpace+Dashboard) |
+| ![Video Reels Preview](https://res.cloudinary.com/dhn92qb61/image/upload/v1796836260/Screenshot_2026-12-09_224039_cox4bw.png) | ![Magazine Preview](https://res.cloudinary.com/dhn92qb61/image/upload/v1796836261/Screenshot_2026-12-09_223958_wwqfae.png) |
 
 <br>
 
@@ -90,38 +90,39 @@ The following Mermaid diagram outlines the operational workflow, component inter
 
 ```mermaid
 graph TD
-    subgraph Client Application Layer React Vite
-        UI[React UI Router & Views]
-        AdvisorComp[K-Beauty Advisor Panel]
-        TryOnComp[K-Fashion Try-On Module]
-        RailComponent[Interactive 3D Garment Rail]
-        StateStore[Global React App Context]
-        APIClient[Client Fetch API Module]
+    subgraph Client Application React Vite
+        UI[User Interface Layer]
+        Shop[Shop and Product Catalog]
+        Advisor[K-Beauty AI Advisor]
+        TryOn[3D K-Fashion Try-On Rail]
+        Reels[Shoppable Reels Feed]
+        State[React App Context Engine]
     end
 
-    subgraph Backend Engine Layer Node.js Express
-        APIRouter[Express REST API Endpoints]
-        CronJobManager[Daily Aggregation Cron Engine]
-        ScraperService[Magazine Scraper & Aggregator]
+    subgraph Authentication and Cloud Supabase
+        Auth[Supabase Auth Service]
+        CDN[Supabase Media Bucket Storage]
     end
 
-    subgraph Data Layer & Cloud Services
-        PrismaORM[Prisma Database Access Layer]
-        Database[(Relational Database)]
-        SupabaseAuth[Supabase Authentication & Storage]
+    subgraph Backend Server Node Express Prisma
+        Router[Express REST Routes Controller]
+        Worker[Daily Aggregator Cron Job]
+        PrismaClient[Prisma Database Client]
     end
 
-    UI --> APIClient
-    AdvisorComp --> APIClient
-    TryOnComp --> APIClient
-    RailComponent --> UI
-    StateStore --> UI
-    APIClient --> APIRouter
-    CronJobManager --> ScraperService
-    ScraperService --> PrismaORM
-    APIRouter --> PrismaORM
-    PrismaORM --> Database
-    APIRouter --> SupabaseAuth
+    subgraph Database Layer PostgreSQL
+        DB[PostgreSQL Relational DB]
+    end
+
+    UI --> State
+    Shop --> Router
+    Advisor --> Router
+    TryOn --> CDN
+    Reels --> CDN
+    State --> Auth
+    Router --> PrismaClient
+    Worker --> PrismaClient
+    PrismaClient --> DB
 ```
 
 <br>
